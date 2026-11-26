@@ -1,0 +1,23 @@
+cat ~/.ashrc | head -20
+mkdir -p /tmp/x/y/z && cd /tmp/x && find . && cd ~
+echo abc | sed s/b/B/ | tr a-z A-Z | awk '{print length($0)}'
+seq 1 5 | sort -r | xargs echo
+printf "%05d %s\n" 42 hi
+dmesg | head -3
+top -bn1 | head -8
+ifconfig
+route -n
+hostname; whoami; groups; tty
+sudo -l
+which tce-load ls vi
+du -sh /etc
+md5sum /etc/passwd
+sh -c "exit 3"; echo rc=$?
+echo $((2**10)) ${#PATH}
+pidof udevd; pgrep -l udevd
+cal 1 2026 | head -3
+diff /etc/hostname /etc/hostname && echo same
+yes | head -3
+dd if=/dev/zero of=/tmp/z bs=1k count=100 2>&1; ls -l /tmp/z
+gzip /tmp/z; ls -l /tmp/z.gz; gunzip /tmp/z.gz; md5sum /tmp/z
+ps -o pid,ppid,pgid,stat,user,comm | head -5

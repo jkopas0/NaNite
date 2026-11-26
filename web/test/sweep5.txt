@@ -1,0 +1,6 @@
+time wget -q -O- http://example.com/; echo rc=$?
+tce-load -wi nano; echo rc=$?
+nslookup tinycorelinux.net; echo rc=$?
+ping -c 2 127.0.0.1; echo rc=$?
+ping -c 1 8.8.8.8; echo rc=$?
+logger hello; echo rc=$?

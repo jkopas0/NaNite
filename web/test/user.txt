@@ -1,0 +1,4 @@
+id; whoami; echo $HOME; pwd; ls -la ~ | head -4
+sudo id
+grep -E '^(tc|user):' /etc/passwd; cat /etc/sysconfig/tcuser; ls /home
+exit

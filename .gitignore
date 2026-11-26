@@ -1,0 +1,9 @@
+# build outputs (produced by scripts/build-all.sh and npm ci)
+web/node_modules/
+web/vendor/
+web/rootfs.cpio.gz
+_site/
+.tcwasm/
+
+# local tool settings
+.claude/

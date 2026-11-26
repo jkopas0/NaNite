@@ -1,0 +1,11 @@
+# Shared paths for the build scripts (run inside WSL / Linux).
+export PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export TCW="${TCW:-$HOME/tcwasm}"
+export WASI_SDK="${WASI_SDK:-$TCW/tools/wasi-sdk-34.0-x86_64-linux}"
+export BINARYEN="${BINARYEN:-$TCW/tools/binaryen-version_133}"
+export SYSROOT="$TCW/sysroot"
+export BUILD="$TCW/build"
+export CLANG="$WASI_SDK/bin/clang"
+export RTLIB="$(ls "$WASI_SDK"/lib/clang/*/lib/wasm32-unknown-wasip1/libclang_rt.builtins.a | head -1)"
+export TARGET_CFLAGS="--target=wasm32-unknown-unknown -mcpu=generic"
+export WASM_OPT="$BINARYEN/bin/wasm-opt"

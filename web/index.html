@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>NaNite</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="stylesheet" href="vendor/xterm.css">
+<style>
+  :root {
+    /* navy + teal, from favicon.svg */
+    --bg: #0b1220; --panel: #111a2b; --fg: #d4dce8; --dim: #7f8ba0; --accent: #2de2b0;
+    --line: #1f2b40; --err: #f08a8a;
+    --mono: "JetBrains Mono", "Roboto Mono", ui-monospace, "Cascadia Mono", "SF Mono", Consolas, "DejaVu Sans Mono", monospace;
+  }
+  :root[data-theme="light"] {
+    --bg: #f4f8f8; --panel: #e3eeee; --fg: #0b1220; --dim: #526175; --accent: #0a8f6c;
+    --line: #c4d5d6; --err: #b3261e;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; flex-direction: column; overflow: hidden;
+    background: var(--bg); color: var(--fg); font: 15px/1.4 var(--mono);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .top {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  .top h1 { margin: 0; font: 700 18px var(--mono); letter-spacing: 1px; text-transform: uppercase; color: var(--fg); white-space: nowrap; }
+  .top h1 span { color: var(--accent); }
+  .top h1 img { width: 22px; height: 22px; vertical-align: -4px; margin-right: 8px; }
+  .badge {
+    display: inline-block; margin-left: 10px; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 4px;
+    color: var(--accent); font: 600 11px var(--mono); letter-spacing: .5px; text-transform: uppercase;
+    white-space: nowrap; vertical-align: middle;
+  }
+  .top nav { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+  .top button, .top a.btn {
+    font: 12px var(--mono); color: var(--fg); background: transparent; border: 1px solid var(--line);
+    border-radius: 4px; padding: 4px 10px; cursor: pointer; text-decoration: none;
+    text-transform: uppercase; letter-spacing: .5px;
+  }
+  .top button:hover, .top a.btn:hover { border-color: var(--accent); color: var(--accent); }
+  .top button.icon { min-width: 36px; }
+  #status { font-size: 12px; color: var(--dim); margin-right: 6px; white-space: nowrap; }
+  main { flex: 1 1 0%; min-height: 0; padding: 12px 16px 8px; display: flex; }
+  .term {
+    flex: 1 1 0%; min-width: 0; display: flex; flex-direction: column;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 4px; overflow: hidden;
+    transition: border-color .15s;
+  }
+  .term:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+  #term { flex: 1 1 0%; min-height: 0; padding: 8px; }
+  #term .xterm-viewport { background: var(--bg) !important; }
+  .keys {
+    display: none; gap: 6px; padding: 6px; overflow-x: auto;
+    background: var(--panel); border-top: 1px solid var(--line);
+  }
+  .keys button {
+    flex: 0 0 auto; min-width: 40px; padding: 8px 10px; font: 600 14px var(--mono); color: var(--fg);
+    background: var(--bg); border: 1px solid var(--line); border-radius: 6px; touch-action: manipulation;
+  }
+  footer { display: flex; gap: 16px; justify-content: space-between; padding: 6px 16px 10px; font-size: 12px; color: var(--dim); }
+  footer nav { display: flex; gap: 12px; white-space: nowrap; }
+  footer a { color: var(--dim); text-decoration: none; border-bottom: 1px dotted var(--line); }
+  footer a:hover { color: var(--accent); border-color: var(--accent); }
+  @media (pointer: coarse), (max-width: 700px) { .keys { display: flex; } }
+  @media (max-width: 700px) {
+    .top { padding: 6px 10px; }
+    main { padding: 8px 8px 4px; }
+    footer { display: none; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1><img src="favicon.svg" alt="">NaN<span>ite</span><small class="badge">TinyCoreLinux 17.1</small></h1>
+  <nav>
+    <span id="status">starting…</span>
+    <button id="btn-reboot" title="Reboot the machine (everything in RAM is lost)">Reboot</button>
+    <button id="btn-theme" class="icon" title="Appearance">☾</button>
+  </nav>
+</header>
+<main>
+  <div class="term">
+    <div id="term"></div>
+    <div class="keys" aria-hidden="true">
+      <button data-s="&#9;">Tab</button><button data-s="&#27;[A">↑</button><button data-s="&#27;[B">↓</button>
+      <button data-s="&#3;">Ctrl+C</button><button data-s="&#26;">Ctrl+Z</button><button data-s="&#4;">Ctrl+D</button>
+      <button data-s="&#27;">Esc</button><button data-s="|">|</button><button data-s="~">~</button>
+      <button data-s="/">/</button><button data-s="-">-</button><button data-s="&gt;">&gt;</button>
+    </div>
+  </div>
+</main>
+<footer>
+  <span>Tip: Ctrl+C interrupts, Ctrl+Z suspends, use sudo for root. Everything lives in RAM — reloading the page reboots.</span>
+  <nav><span>Unofficial · not affiliated with Tiny Core Linux</span><a href="source/">Source &amp; licenses</a></nav>
+</footer>
+<script type="module">
+import { Terminal } from './vendor/xterm.mjs';
+import { FitAddon } from './vendor/addon-fit.mjs';
+
+// Terminal palettes matching the page themes
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const PALETTES = {
+  dark: ['#5b6a82', '#f07a86', '#2de2b0', '#ecc86e', '#6fa8ff', '#c39bf0', '#4fd3e8', '#d4dce8',
+         '#7f8ba0', '#ff9aa4', '#7ff2d2', '#f5d98f', '#9cc4ff', '#d8bdf7', '#8be6f2', '#f4f8fc'],
+  light: ['#0b1220', '#b3261e', '#0a8f6c', '#8a5a00', '#1a56c4', '#8a2fb3', '#0b7f99', '#526175',
+          '#526175', '#d03a30', '#0fb388', '#a06a00', '#2f6fe0', '#a043d0', '#119cb8', '#000000'],
+};
+const NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
+  'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'];
+function xtermTheme(mode) {
+  const t = { background: css('--bg'), foreground: css('--fg'), cursor: css('--accent'),
+    cursorAccent: css('--bg'), selectionBackground: mode === 'dark' ? '#1f4a48' : '#bfe8dc' };
+  PALETTES[mode].forEach((c, i) => { t[NAMES[i]] = c; });
+  return t;
+}
+
+const root = document.documentElement;
+const themeBtn = document.getElementById('btn-theme');
+let mode = localStorage.getItem('tc-theme') || 'dark';
+root.dataset.theme = mode;
+themeBtn.textContent = mode === 'dark' ? '☾' : '☀';
+
+const term = new Terminal({
+  theme: xtermTheme(mode),
+  fontFamily: css('--mono'),
+  fontSize: 15,
+  lineHeight: 1.15,
+  cursorBlink: true,
+  cursorStyle: 'underline',
+  scrollback: 2000,
+  allowProposedApi: true,
+});
+const fit = new FitAddon();
+term.loadAddon(fit);
+term.open(document.getElementById('term'));
+fit.fit();
+term.focus();
+
+themeBtn.onclick = () => {
+  mode = mode === 'dark' ? 'light' : 'dark';
+  root.dataset.theme = mode;
+  localStorage.setItem('tc-theme', mode);
+  themeBtn.textContent = mode === 'dark' ? '☾' : '☀';
+  term.options.theme = xtermTheme(mode);
+  term.focus();
+};
+document.getElementById('btn-reboot').onclick = () => location.reload();
+
+const status = document.getElementById('status');
+const worker = new Worker('worker.js', { type: 'module' });
+const params = new URLSearchParams(location.search);
+worker.onmessage = (e) => {
+  const m = e.data;
+  if (m.type === 'out') term.write(m.data);
+  else if (m.type === 'status') { status.textContent = m.text === 'running' ? '' : m.text + '…'; }
+  else if (m.type === 'halt') {
+    status.textContent = m.why === 'reboot' ? 'rebooting…' : 'system halted';
+    if (m.why === 'reboot') setTimeout(() => location.reload(), 800);
+  }
+};
+worker.onerror = (e) => { status.textContent = 'worker error: ' + e.message; };
+
+const enc = new TextEncoder();
+const send = (s) => worker.postMessage({ type: 'in', data: enc.encode(s) });
+term.onData(send);
+term.onBinary((d) => worker.postMessage({ type: 'in', data: Uint8Array.from(d, c => c.charCodeAt(0)) }));
+term.onResize(({ cols, rows }) => worker.postMessage({ type: 'resize', cols, rows }));
+for (const b of document.querySelectorAll('.keys button')) {
+  b.addEventListener('pointerdown', (ev) => ev.preventDefault());   // keep focus in the terminal
+  b.onclick = () => { send(b.dataset.s); term.focus(); };
+}
+
+await document.fonts.ready;
+// Boot only once the terminal is laid out on screen; a hidden page would
+// otherwise report a bogus 2-column size to the shell's first prompt.
+const el = document.getElementById('term');
+await new Promise((resolve) => {
+  const ok = () => el.clientWidth > 200 && el.clientHeight > 100 && document.visibilityState === 'visible';
+  if (ok()) return resolve();
+  const ro = new ResizeObserver(() => { if (ok()) { ro.disconnect(); resolve(); } });
+  ro.observe(el);
+  document.addEventListener('visibilitychange', () => { if (ok()) { ro.disconnect(); resolve(); } });
+});
+fit.fit();
+new ResizeObserver(() => fit.fit()).observe(el);
+worker.postMessage({ type: 'boot', cols: term.cols, rows: term.rows, cmdline: params.get('cmdline') });
+window.tcTerm = term;   // for debugging from the console
+</script>
+</body>
+</html>

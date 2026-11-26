@@ -1,0 +1,7 @@
+ls -l /proc/self/fd/
+readlink /proc/$$/fd/0
+stat /dev/tty1 | head -4
+stat -L /proc/$$/fd/0 | head -4
+tty < /dev/tty1
+route -n
+ls -l /proc/self/ | head -4

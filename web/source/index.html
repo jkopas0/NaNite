@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>NaNite — source &amp; licenses</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<style>
+  :root {
+    --bg: #0b1220; --panel: #111a2b; --fg: #d4dce8; --dim: #7f8ba0; --accent: #2de2b0; --line: #1f2b40;
+    --mono: "JetBrains Mono", "Roboto Mono", ui-monospace, "Cascadia Mono", "SF Mono", Consolas, "DejaVu Sans Mono", monospace;
+  }
+  :root[data-theme="light"] { --bg: #f4f8f8; --panel: #e3eeee; --fg: #0b1220; --dim: #526175; --accent: #0a8f6c; --line: #c4d5d6; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.6 var(--mono); }
+  .top { display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .top h1 { margin: 0; font: 700 18px var(--mono); letter-spacing: 1px; text-transform: uppercase; }
+  .top h1 span, a { color: var(--accent); }
+  .top a.btn { margin-left: auto; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: var(--fg);
+    border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px; text-decoration: none; }
+  .top a.btn:hover { border-color: var(--accent); color: var(--accent); }
+  main { max-width: 860px; margin: 0 auto; padding: 20px 16px 40px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .5px; color: var(--dim); margin: 28px 0 8px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 4px 16px; }
+  ul { padding-left: 18px; }
+  code { color: var(--accent); }
+  p.dim { color: var(--dim); }
+</style>
+<script>document.documentElement.dataset.theme = localStorage.getItem('tc-theme') || 'dark';</script>
+</head>
+<body>
+<header class="top">
+  <h1>NaN<span>ite</span></h1>
+  <a class="btn" href="../">Back to the terminal</a>
+</header>
+<main>
+  <p>NaNite is Tiny Core Linux 17.1's command line recompiled to WebAssembly and run on a small
+  Linux-compatible kernel written in JavaScript. It is an unofficial project, not affiliated with
+  or endorsed by the Tiny Core Linux project.</p>
+
+  <h2>Licenses</h2>
+  <section>
+    <ul>
+      <li>BusyBox 1.36.1 — GPL-2.0: <a href="../licenses/BusyBox-LICENSE.txt">BusyBox-LICENSE.txt</a></li>
+      <li>Tiny Core Linux 17.1 scripts and configuration — GPL-2.0 (same text)</li>
+      <li>musl libc 1.2.5 — MIT: <a href="../licenses/musl-COPYRIGHT.txt">musl-COPYRIGHT.txt</a></li>
+      <li>xterm.js and addon-fit — MIT: <a href="../licenses/xterm.js-LICENSE.txt">xterm.js</a>,
+        <a href="../licenses/xterm-addon-fit-LICENSE.txt">addon-fit</a></li>
+      <li>NaNite's own code — MIT: <a href="../licenses/NaNite-LICENSE.txt">LICENSE</a>;
+        full notice: <a href="../licenses/NOTICE.md">NOTICE.md</a></li>
+    </ul>
+  </section>
+
+  <h2>Corresponding source</h2>
+  <section>
+    <p>The BusyBox binaries in <code>rootfs.cpio.gz</code> were built from:</p>
+    <ul>
+      <li><a href="busybox-1.36.1.tar.bz2">busybox-1.36.1.tar.bz2</a> (upstream source)</li>
+      <li>Tiny Core's patches:
+        <a href="busybox-1.27.1-wget-make-default-timeout-configurable.patch">wget timeout</a>,
+        <a href="busybox-1.29.3_root_path.patch">root path</a>,
+        <a href="busybox-1.33.0_modprobe.patch">modprobe</a>,
+        <a href="busybox-1.33.0_tc_depmod.patch">depmod</a></li>
+      <li>Tiny Core's configs: <a href="busybox-1.36.1_config_nosuid">nosuid</a>, <a href="busybox-1.36.1_config_suid">suid</a></li>
+      <li><a href="nanite-src.tar.gz">nanite-src.tar.gz</a> — this project's source at the built commit,
+        including <code>busybox/fixups.py</code> (further changes to BusyBox) and the build scripts</li>
+    </ul>
+    <p>Rebuild with <code>bash scripts/fetch.sh &amp;&amp; bash scripts/build-all.sh</code>.</p>
+    <p class="dim">Tiny Core's native i386 programs and libraries are not included in the image.</p>
+  </section>
+</main>
+</body>
+</html>

@@ -1,0 +1,9 @@
+vi /tmp/note
+ihello from vi
+^[
+:wq
+cat /tmp/note; wc -c /tmp/note
+sudo sh -c 'echo root-write > /etc/motd2; ls -l /etc/motd2'
+less /etc/inittab
+q
+awk 'BEGIN { s = 0; for (i = 0; i < 200000; i++) s += i; print s }'

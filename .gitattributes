@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.svg text eol=lf
+*.bz2 binary
+*.gz binary
+*.wasm binary

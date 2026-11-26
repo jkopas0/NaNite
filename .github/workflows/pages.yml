@@ -1,0 +1,76 @@
+# Build NaNite from source and publish it to GitHub Pages.
+# Enable once: repo Settings -> Pages -> Build and deployment -> Source: "GitHub Actions".
+name: Build and deploy to Pages
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      TCW: ${{ github.workspace }}/.tcwasm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends linux-libc-dev bzip2 patch
+
+      - name: Cache downloads (toolchain, musl, BusyBox, Tiny Core rootfs)
+        uses: actions/cache@v4
+        with:
+          path: .tcwasm/dl
+          key: tcwasm-dl-${{ hashFiles('scripts/fetch.sh') }}
+
+      - name: Fetch toolchain and sources
+        run: bash scripts/fetch.sh
+
+      - name: Build musl, BusyBox, extras and the rootfs
+        run: bash scripts/build-all.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install the terminal (xterm.js)
+        working-directory: web
+        run: npm ci
+
+      - name: Smoke test (boot to a shell prompt in Node)
+        working-directory: web
+        run: |
+          printf 'uname -a\nid\n' > /tmp/smoke.txt
+          node test/run.mjs --script-file /tmp/smoke.txt --timeout 20000 --delay 1000 > /tmp/boot.log 2>&1 || true
+          cat /tmp/boot.log
+          grep -q 'Linux nanite 6.18.35-tinycore' /tmp/boot.log
+          grep -q 'uid=1001(user)' /tmp/boot.log
+
+      - name: Stage site (web + licenses + GPL corresponding source)
+        run: bash scripts/stage-site.sh "$GITHUB_WORKSPACE/_site"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

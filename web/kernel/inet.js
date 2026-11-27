@@ -629,6 +629,8 @@ export function installInet(K) {
     b = b.subarray(0, len);
     if (ck !== 0 && !info.dev.loopback && csumFold(csumPartial(b, 0, len, pseudoSum(info.src, info.dst, IPPROTO_UDP, len))) !== 0) { this.snmp.Udp.InErrors++; return; }
     const socks = this.udpLookup(info.src, sport, info.dst, dport, info.dev, info.cast);
+    const svc = !socks.length && info.cast === 'local' ? this.udpServices?.get(dport) : null;
+    if (svc) { this.snmp.Udp.InDatagrams++; this.udpServe(svc, b.slice(8), info, sport, dport); return; }
     if (!socks.length) {
       this.snmp.Udp.NoPorts++;
       if (info.cast === 'local') this.icmpSendError(info.pkt, 3, 3, info.dev);
@@ -637,6 +639,21 @@ export function installInet(K) {
     this.snmp.Udp.InDatagrams++;
     const data = b.slice(8);
     for (const s of socks) this.sockQueue(s, { data: socks.length > 1 ? data.slice() : data, src: info.src, port: sport, dst: info.dst, ifindex: info.dev.index, ttl: info.ttl, tos: info.tos });
+  };
+  // A service written in JS that answers datagrams on a local port nothing
+  // has bound (k.udpServices: port -> fn(data, {src, sport}) -> reply bytes).
+  // The host uses it for the training console; a real socket on the same
+  // port always wins.
+  P.udpServe = function (svc, data, info, sport, dport) {
+    let reply;
+    try { reply = svc(data, { src: info.src, sport }); } catch { return; }
+    if (!reply?.length) return;
+    const from = { lport: dport, laddr: info.dst,
+      o: { bindDev: 0, dontroute: false, mcastIf: 0, broadcast: false, ttl: 64, mcastTtl: 1, tos: 0 } };
+    this.setTimeout(() => {
+      try { this.udpSend(from, reply, info.src, sport); } catch { /* no route back */ }
+      this.schedule();
+    }, 0);
   };
   P.udpErr = function (e) {
     const sport = rd16(e.l4, 0), dport = rd16(e.l4, 2);

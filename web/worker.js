@@ -5,7 +5,7 @@
 // net: 'lan' (default; shared by every NaNite tab on this origin, with a
 // virtual gateway that serves DHCP/DNS/NTP), 'none', or a ws:// / wss://
 // URL of an Ethernet-over-WebSocket relay (one frame per message).
-//                   | {type:'probe', id, paths} | {type:'plant', files}   (training mode, see campaign.js)
+//                   | {type:'probe', id, paths} | {type:'plant', files} | {type:'ctf', config}   (training mode, see campaign.js)
 //   worker -> page: {type:'out', data} | {type:'status', text} | {type:'halt', why}
 //                   | {type:'saved', data, name} | {type:'restored', screen} | {type:'error', text}
 //                   | {type:'probe', id, ...}
@@ -33,6 +33,7 @@ async function newKernel(msg) {
     onHalt(why) { postMessage({ type: 'halt', why }); },
   });
   kk.termResize(size.rows, size.cols);
+  kk.udpServices = new Map();
   await attachNet(kk, msg.net || 'lan', msg.mac || randomMac());
   return kk;
 }
@@ -139,32 +140,85 @@ function probe(paths) {
   const procs = [...k.procs.values()].filter(p => p.state !== 'Z' && p.uid === sh.uid && p.execed).map(p => p.comm);
   const eth0 = k.ifaces.find(d => d.name === 'eth0');
   return {
+    ctf: k.ctf ? { greeted: k.ctf.greeted, stage: k.ctf.stage } : null,
     ready: true, home, cwd: k.vfs.pathOf(sh, sh.cwd) || '?', procs, files,
     user: home.replace(/\/$/, '').split('/').pop(), host: k.hostname, ip: eth0?.addr ? dotted(eth0.addr) : null,
     history: hist?.text ? hist.text.split('\n').filter(l => l.trim()) : [],
   };
 }
-// files: [{ path, text, owner: 'user'|'root', mode, keep }]; keep: do not overwrite.
+// files: [{ path, text | b64, owner: 'user'|'root'|uid number, gid, mode, keep, dir }]
+//   keep: leave an existing entry alone; dir: a directory (its mode and owner
+//   are set after the files inside it are written, so list it last)
 function plant(files) {
   const sh = k && !k.halted ? userShell() : null;
   if (!sh) return;
   const home = homeOf(sh);
+  const made = new Set();                    // directories this call created
   for (const f of files) {
-    const [uid, gid] = f.owner === 'user' ? [sh.uid, sh.gid] : [0, 0];
+    const uid = f.owner === 'user' ? sh.uid : typeof f.owner === 'number' ? f.owner : 0;
+    const gid = f.gid ?? (f.owner === 'user' ? sh.gid : 0);
     const parts = expand(f.path, home).split('/').filter(Boolean);
     const name = parts.pop();
     let dir = k.vfs.rootMount.root;
     try {
-      for (const c of parts) {
-        dir = k.vfs.crossMount(k.vfs.dirLookup(dir, c)) || k.vfs.create(dir, c, S.IFDIR | 0o755, uid, gid);
+      for (let i = 0; i < parts.length; i++) {
+        let next = k.vfs.crossMount(k.vfs.dirLookup(dir, parts[i]));
+        // follow symlinks (on Tiny Core /var/tmp -> /tmp)
+        if (next && (next.mode & S.IFMT) === S.IFLNK) next = k.vfs.resolve(kproc(), k.vfs.rootMount.root, '/' + parts.slice(0, i + 1).join('/'), true);
+        if (!next) { next = k.vfs.create(dir, parts[i], S.IFDIR | 0o755, uid, gid); made.add(next); }
+        dir = next;
       }
-      let ino = k.vfs.dirLookup(dir, name);
-      if (ino && f.keep) continue;
+      let ino = k.vfs.crossMount(k.vfs.dirLookup(dir, name));
+      if (ino && f.keep && !made.has(ino)) continue;
+      if (f.dir) {
+        if (!ino) ino = k.vfs.create(dir, name, S.IFDIR | 0o755, uid, gid);
+        ino.mode = S.IFDIR | (f.mode ?? 0o755);
+        ino.uid = uid; ino.gid = gid;
+        continue;
+      }
       if (!ino) ino = k.vfs.create(dir, name, S.IFREG | (f.mode || 0o644), uid, gid);
       ino.truncate(0);
-      ino.writeAt(0, new TextEncoder().encode(f.text));
-    } catch { /* a read-only or odd path: skip it */ }
+      ino.writeAt(0, f.b64 ? Uint8Array.from(atob(f.b64), c => c.charCodeAt(0)) : new TextEncoder().encode(f.text));
+    } catch (e) { console.warn(`training: could not plant ${f.path}: ${e.message}`); }
   }
+}
+
+// The training finale's "incident console": a question-and-answer service on
+// a UDP port of the training machine, answered from JS (k.udpServices).
+// config: { port, ip, time, evidence } (the answers, and where the evidence is)
+function ctfConsole(config) {
+  const state = { greeted: false, stage: 0 };
+  const Q = [
+    'Q1: From which IP address did the intruder log in?',
+    'Q2: At what time (HH:MM) did they log in?',
+  ];
+  // "3:07", "03:07" and "03:07:42" all say the same minute
+  const hhmm = (a) => { const m = a.match(/(\d{1,2}):(\d{2})/); return m ? `${m[1].padStart(2, '0')}:${m[2]}` : ''; };
+  const ok = [
+    (a) => a === config.ip,
+    (a) => hhmm(a) === config.time,
+  ];
+  const done = `Both correct. The second half of the flag is in ${config.evidence}.\nIt is not a text file.`;
+  const enc = new TextEncoder();
+  state.answer = (data) => {
+    const text = new TextDecoder().decode(data).trim().toLowerCase();
+    const first = !state.greeted;
+    state.greeted = true;
+    const ask = state.stage < Q.length ? Q[state.stage] : done;
+    let reply;
+    if (first || !text || text === 'help') {
+      reply = 'STATION INCIDENT CONSOLE\nAnswer the questions to release the evidence. Send one answer per line.\n' + ask;
+    } else if (state.stage >= Q.length) {
+      reply = done;
+    } else if (ok[state.stage](text)) {
+      state.stage++;
+      reply = 'Correct.\n' + (state.stage < Q.length ? Q[state.stage] : done);
+    } else {
+      reply = `Not correct: ${text}\n${ask}`;
+    }
+    return enc.encode(reply + '\n');
+  };
+  return state;
 }
 
 onmessage = (e) => {
@@ -179,6 +233,14 @@ onmessage = (e) => {
     save().catch(err => { postMessage({ type: 'status', text: 'running' }); postMessage({ type: 'error', text: 'save failed: ' + err.message }); });
   } else if (m.type === 'probe') postMessage({ type: 'probe', id: m.id, ...probe(m.paths || []) });
   else if (m.type === 'plant') plant(m.files || []);
+  else if (m.type === 'ctf' && k) {
+    // a new console only when the answers change, so progress survives a re-send
+    if (JSON.stringify(k.ctfConfig) !== JSON.stringify(m.config)) {
+      k.ctfConfig = m.config;
+      k.ctf = ctfConsole(m.config);
+      k.udpServices.set(m.config.port, (data) => k.ctf.answer(data));
+    }
+  }
   else if (m.type === 'in' && k) k.termInput(m.data);
   else if (m.type === 'resize') {
     if (m.rows > 0 && m.cols > 0) size = { rows: m.rows, cols: m.cols };

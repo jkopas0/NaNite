@@ -22,6 +22,10 @@ const KEY = 'nanite-training-v3';
 const PAGERS = ['less', 'more', 'most'];
 const EDITORS = ['vi', 'vim', 'nano', 'ed', 'emacs'];
 const STATION = '/var/lib/station';
+// the finale's case (see finaleFiles)
+const STASH = '/var/tmp/.m';
+const AUTHLOG = '/var/log/station/auth.log';
+const CONSOLE_PORT = 31337;
 
 const CHAPTERS = [
   // basic paths show the command on the card, and their quests can be skipped
@@ -41,6 +45,8 @@ const CHAPTERS = [
     blurb: 'Processes, Ctrl+C, root, and your first script.' },
   { id: 'vault', title: "Ada's vault", icon: 'key', row: 3, col: 2, requires: ['power', 'make'],
     blurb: 'Track down the access code Ada hid on this machine.' },
+  { id: 'ctf', title: 'Capture the flag', icon: 'flag', row: 4, col: 1, requires: ['edit', 'run', 'vault', 'net'],
+    blurb: 'The finale: someone broke in after Ada left. Investigate and recover the flag they took.' },
 ];
 
 const QUESTS = [
@@ -336,6 +342,72 @@ const QUESTS = [
         .map(a => a.replace(/^(['"])(.*)\1$/, '$2').replace(/\\n$/, '').trim()).filter(Boolean);
       return said.some(t => s.line(t)) || s.ran('hello.sh') || s.ran('sh', /hello\.sh/);
     } },
+
+  // --- capture the flag (the finale) ---------------------------------------
+  // Every answer comes from the machine itself; finaleCase() makes a new case
+  // for each run. Paths here are spelled out because the files are planted.
+  { ch: 'ctf', id: 'ctf-find', title: 'Uninvited guest',
+    story: 'Ada\'s code was not the last secret on this machine. After she left, someone else got in, and left things behind. Whoever it was, every file they made belongs to user number 1337: an account that does not exist here.',
+    goal: 'Find every file on the system that belongs to user number 1337.', try: 'find / -user 1337 2>/dev/null',
+    hint: 'The tool that searches by name can also search by owner, and takes a user number. Searching all of `/` prints errors for places you may not look; `2>/dev/null` throws those away.',
+    learn: 'Searching by owner turned up a hidden directory, `/var/tmp/.m`. Looking for files an unknown account owns is a standard first move when investigating a break-in.',
+    par: 1, parTime: 150,
+    check: (s) => s.block([/(^|[\s/])todo\.txt(\s|$)/, /(^|[\s/])payload\.bin(\s|$)/]) },
+  { ch: 'ctf', id: 'ctf-notes', title: 'Their notes',
+    goal: 'Read everything the intruder left in that directory, hidden files included.',
+    try: `ls -la ${STASH} && cat ${STASH}/todo.txt ${STASH}/.ash_history`,
+    hint: 'List the directory with hidden files showing, then print the text files. One of them is a shell history, like your own `~/.ash_history`. (Leave `payload.bin` for later: it is not text.)',
+    learn: 'A to-do list and a shell history: together they say what was done and where the rest is. Shell histories are among the first things investigators read.',
+    paths: [`${STASH}/todo.txt`, `${STASH}/.ash_history`], par: 3, parTime: 180,
+    check: (s) => s.shown(`${STASH}/todo.txt`) && s.shown(`${STASH}/.ash_history`) },
+  { ch: 'ctf', id: 'ctf-perm', title: 'Locked box',
+    story: 'The history shows the first half went into your own home, in `~/.cache/.m`, and that the directory\'s permissions were changed afterwards.',
+    goal: 'Read the README inside `~/.cache/.m`.', try: 'chmod u+x ~/.cache/.m && cat ~/.cache/.m/README',
+    hint: 'Look at the directory\'s own permissions with `ls -ld`. On a directory, `r` lets you list the names in it and `x` lets you open what is inside. You own it, so `chmod` works without sudo.',
+    learn: 'On a directory, `x` is what lets you reach the files inside; without it even readable files are out of reach. `chmod 600` took it away, `chmod u+x` gave it back.',
+    paths: ['~/.cache/.m/README'], par: 3, parTime: 180,
+    check: (s) => s.shown('~/.cache/.m/README') },
+  { ch: 'ctf', id: 'ctf-rot', title: 'Scrambled',
+    goal: 'Unscramble `half1.txt` to get the first half of the flag.', try: 'tr \'A-Za-z\' \'N-ZA-Mn-za-m\' < ~/.cache/.m/half1.txt',
+    hint: 'Their shell history shows exactly how it was scrambled. That scramble, ROT13, undoes itself: run the same thing again.',
+    learn: 'ROT13 moves every letter 13 places along the alphabet, so doing it twice gives the original. It hides text from a glance, not from anyone who tries. CTF flags usually look like `FLAG{...}`.',
+    par: 2, parTime: 150,
+    check: (s, mem, st) => s.saw(`FLAG{${finaleCase(st.code).p1}`) },
+  { ch: 'ctf', id: 'ctf-console', title: 'Knock knock',
+    story: `The to-do list mentions a console on UDP port ${CONSOLE_PORT} of this machine. UDP sets up no connection: you send a message and a reply may come back.`,
+    goal: 'Talk to the console and find out what it wants.', try: `nc -u 127.0.0.1 ${CONSOLE_PORT}`,
+    hint: `\`nc\` sends what you type to a network service and prints what comes back; \`-u\` makes it use UDP. Point it at this machine, \`127.0.0.1\`, and the port. Then type \`help\` and press Enter. Ctrl+C leaves \`nc\`.`,
+    learn: 'The console asks two questions about the break-in before it says where the rest of the flag is. Keep `nc` open, or start it again later: the console remembers your progress.',
+    par: 1, parTime: 120,
+    check: (s) => !!s.ctf?.greeted },
+  { ch: 'ctf', id: 'ctf-ip', title: 'Who got in?',
+    story: `The intruder never got around to wiping \`${AUTHLOG}\`. It holds every login attempt that day, failed or not.`,
+    goal: 'Find the address the intruder logged in from, and give it to the console.',
+    try: `grep Failed ${AUTHLOG} | grep -o 'from [0-9.]*' | sort | uniq -c | sort -n; grep Accepted ${AUTHLOG}`,
+    hint: 'Lines say `Failed password` or `Accepted password`, then `from` and an address. An intruder guessing passwords fails many times before one works. `grep -o \'from [0-9.]*\'` cuts out just the addresses, and `sort | uniq -c` counts them. Then check which of the busy addresses also got an Accepted line.',
+    learn: 'Counting failures per address finds password guessing; an Accepted line from one of those addresses is the break-in. Not every busy address got in: one of them never did.',
+    par: 4, parTime: 300,
+    check: (s) => (s.ctf?.stage || 0) >= 1 },
+  { ch: 'ctf', id: 'ctf-time', title: 'When?',
+    goal: 'Tell the console at what time (HH:MM) the intruder logged in.', try: `grep Accepted ${AUTHLOG} | grep 203.0.113.`,
+    hint: 'Search the log for the successful login from the address you found. The time is near the start of the line.',
+    learn: 'Correct, and the console has pointed at `payload.bin`. Times in logs let investigators line up what happened, and in what order.',
+    par: 2, parTime: 150,
+    check: (s) => (s.ctf?.stage || 0) >= 2 },
+  { ch: 'ctf', id: 'ctf-strings', title: 'Needle in a binary',
+    story: '`payload.bin` is not a text file: printing it would fill the screen with junk.',
+    goal: 'Pull the second half of the flag out of `payload.bin`.', try: `strings ${STASH}/payload.bin`,
+    hint: '`strings` prints only the runs of readable text inside any file.',
+    learn: '`strings` is how you peek into programs, memory dumps and other files that were never meant to be read.',
+    par: 1, parTime: 120,
+    check: (s, mem, st) => s.saw(`${finaleCase(st.code).p2}}`) },
+  { ch: 'ctf', id: 'ctf-flag', title: 'Capture the flag',
+    goal: 'Put the whole flag, both halves joined, into a file called `flag.txt` in your home.', try: "echo 'FLAG{...}' > ~/flag.txt",
+    hint: 'The first half ends where the second begins: join them with nothing in between. Write the file the way you wrote `answer.txt`.',
+    learn: 'Flag captured. With nothing but the command line you found an intruder\'s files, read their notes, fixed permissions, decoded text, questioned a network service, worked through a log and searched a binary.',
+    paths: ['~/flag.txt'], par: 1, parTime: 120,
+    check: (s, mem, st) => s.changed('~/flag.txt') && (s.files['~/flag.txt']?.text || '').includes(finaleCase(st.code).flag),
+    nudge: (s) => s.files['~/flag.txt']?.text?.trim() ? '`flag.txt` does not hold the whole flag yet. It starts `FLAG{` and ends with `}`, with both halves in between.' : '' },
 ];
 // --- the story's files -----------------------------------------------------
 function storyFiles(code) {
@@ -373,8 +445,116 @@ learn to search.
 
 -- Ada
 ` });
-  return files;
+  return [...files, ...finaleFiles(code)];
 }
+
+// --- the finale: a break-in to investigate ---------------------------------------
+// Everything is derived from the run's code, so a reboot plants the same case.
+function rng(seed) {                       // mulberry32, seeded from a string
+  let a = [...seed].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 2654435761) >>> 0, 2166136261);
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function finaleCase(code) {
+  const r = rng('finale:' + code);
+  const pick = (a) => a[Math.floor(r() * a.length)];
+  const int = (lo, hi) => lo + Math.floor(r() * (hi - lo + 1));
+  const p1 = `${pick(['quiet', 'amber', 'hollow', 'crimson', 'silent', 'frozen', 'gentle', 'rusty'])}_${pick(['lantern', 'harbor', 'signal', 'orbit', 'compass', 'beacon', 'meadow', 'circuit'])}_`;
+  const p2 = Array.from({ length: 4 }, () => int(0, 15).toString(16)).join('');
+  const ip = `203.0.113.${int(20, 240)}`;
+  let decoy;
+  do decoy = `198.51.100.${int(20, 240)}`; while (decoy === ip);
+  const h = int(1, 4), m = int(0, 59), sec = int(0, 59);
+  const time = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  return { r, int, pick, p1, p2, flag: `FLAG{${p1}${p2}}`, ip, decoy, time, sec };
+}
+const rot13 = (s) => s.replace(/[a-z]/gi, (c) => String.fromCharCode((c <= 'Z' ? 65 : 97) + (c.toUpperCase().charCodeAt(0) - 52) % 26));
+
+// A day of ssh logins: staff from the office, typos, a scan that never got
+// in (the decoy), and the intruder: many failures, then one success.
+function authLog(c) {
+  const ev = [];
+  const at = (hh, mm, ss) => hh * 3600 + mm * 60 + ss;
+  const office = { ada: '10.0.2.10', bob: '10.0.2.11', carol: '10.0.2.12' };
+  for (const [who, ip] of Object.entries(office)) {
+    for (let i = 0; i < 8; i++) {
+      const t = at(c.int(7, 18), c.int(0, 59), c.int(0, 59));
+      if (c.r() < 0.25) ev.push({ t: t - c.int(5, 20), line: `Failed password for ${who} from ${ip} port ${c.int(40000, 60000)} ssh2` });
+      ev.push({ t, line: `Accepted password for ${who} from ${ip} port ${c.int(40000, 60000)} ssh2` });
+    }
+  }
+  const guesses = ['root', 'admin', 'test', 'oracle', 'guest', 'ubuntu', 'pi', 'backup', 'user', 'ftp'];
+  const brute = (ip, start, n) => {
+    for (let i = 0; i < n; i++) {
+      const name = c.pick(guesses);
+      const invalid = !['root', 'backup', 'user'].includes(name);
+      ev.push({ t: start + i * c.int(2, 9), line: `Failed password for ${invalid ? 'invalid user ' : ''}${name} from ${ip} port ${c.int(40000, 60000)} ssh2` });
+    }
+  };
+  const [ih, im] = c.time.split(':').map(Number);
+  const tIn = at(ih, im, c.sec);
+  brute(c.decoy, at(c.int(19, 22), c.int(0, 59), 0), c.int(45, 60));
+  brute(c.ip, tIn - 300, 30);
+  ev.push({ t: tIn, line: `Accepted password for backup from ${c.ip} port ${c.int(40000, 60000)} ssh2` });
+  for (let i = 0; i < 25; i++) ev.push({ t: at(c.int(0, 23), c.int(0, 59), c.int(0, 59)), line: `Connection closed by ${c.pick(Object.values(office))} port ${c.int(40000, 60000)} [preauth]` });
+  ev.sort((a, b) => a.t - b.t);
+  const stamp = (t) => `Mar 14 ${[Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60].map(n => String(n).padStart(2, '0')).join(':')}`;
+  return ev.map(e => `${stamp(e.t)} station sshd[${c.int(1000, 9999)}]: ${e.line}`).join('\n') + '\n';
+}
+
+// Binary noise with the second half buried in it as the only long run of text.
+function payload(c) {
+  const bytes = [];
+  // noise is non-printable bytes with a few scraps of 1-3 printable ones,
+  // too short for strings, so the planted texts are the only runs it finds
+  const noise = (n) => {
+    for (let i = 0; i < n; i++) {
+      if (c.r() < 0.06) { for (let j = c.int(1, 3); j > 0; j--) bytes.push(c.int(33, 126)); }
+      const b = c.int(0, 160);
+      bytes.push(b < 32 ? b : b + 95);              // 0-31 or 127-255
+    }
+  };
+  const text = (s) => { for (const ch of s) bytes.push(ch.charCodeAt(0)); bytes.push(0); };
+  bytes.push(0x7f); text('ELF'); noise(700);
+  text('libc.so.6'); text('GLIBC_2.34'); noise(500);
+  text(`second half: ${c.p2}}`); noise(800);
+  return btoa(String.fromCharCode(...bytes));
+}
+
+function finaleFiles(code) {
+  const c = finaleCase(code);
+  const owner = 1337;
+  return [
+    { path: `${STASH}/todo.txt`, owner, mode: 0o644, text:
+`- get in. they never changed the backup account's password
+- copy the flag before anyone notices
+- split it. first half into the user's cache, scrambled
+- second half: answer the console (udp ${CONSOLE_PORT}, this box) and it tells you where
+- wipe ${AUTHLOG}   <-- TODO, ran out of time
+` },
+    { path: `${STASH}/.ash_history`, owner, mode: 0o644, text:
+`id
+cd /var/tmp
+mkdir .m
+mkdir -p ~user/.cache/.m
+tr 'A-Za-z' 'N-ZA-Mn-za-m' < half1 > ~user/.cache/.m/half1.txt
+chmod 600 ~user/.cache/.m
+rm half1
+nc -u 127.0.0.1 ${CONSOLE_PORT}
+` },
+    { path: `${STASH}/payload.bin`, owner, mode: 0o644, b64: payload(c) },
+    { path: STASH, owner, dir: true, mode: 0o755 },
+    { path: AUTHLOG, owner: 0, mode: 0o644, text: authLog(c) },
+    { path: '~/.cache/.m/half1.txt', owner: 'user', keep: true, text: rot13(`FLAG{${c.p1}`) + '\n' },
+    { path: '~/.cache/.m/README', owner: 'user', keep: true, text: 'half of it is here, scrambled the usual way.\nthe console has the rest. -- m\n' },
+    { path: '~/.cache/.m', owner: 'user', dir: true, keep: true, mode: 0o600 },
+  ];
+}
+const finaleConsole = (code) => { const c = finaleCase(code); return { port: CONSOLE_PORT, ip: c.ip, time: c.time, evidence: `${STASH}/payload.bin` }; };
 
 // --- helpers -----------------------------------------------------------------
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -538,7 +718,7 @@ export function createCampaign(panel, toggle, api) {
       const after = q0 && questsOf(q0.ch)[questsOf(q0.ch).indexOf(q0) + 1];
       const s = await api.probe([...new Set([...(q0?.paths || []), ...(after?.paths || [])])]);
       if (!s?.ready) return;
-      if (!planted) { api.plant(storyFiles(st.code)); planted = true; }
+      if (!planted) { api.plant(storyFiles(st.code)); api.ctf(finaleConsole(st.code)); planted = true; }
       if (prevHist === null) { prevHist = s.history; return; }   // earlier commands do not count
       const typed = newLines(prevHist, s.history);
       prevHist = s.history;
@@ -601,8 +781,9 @@ export function createCampaign(panel, toggle, api) {
     for (const t of CHAPTERS) for (const r of t.requires) {
       const a = pos(trackById(r)), b = pos(t), ym = (a.y + b.y) / 2;
       const cls = trackDone(t.id) ? 'done' : trackDone(r) ? 'open' : '';
-      // start below the label, end above the circle
-      edges += `<path class="${cls}" d="M${a.x} ${a.y + NODE_R + 26} C${a.x} ${ym + 13} ${b.x} ${ym} ${b.x} ${b.y - NODE_R - 4}" vector-effect="non-scaling-stroke"/>`;
+      // start below the label (two lines for long titles), end above the circle
+      const below = NODE_R + (trackById(r).title.length > 14 ? 40 : 26);
+      edges += `<path class="${cls}" d="M${a.x} ${a.y + below} C${a.x} ${ym + 13} ${b.x} ${ym} ${b.x} ${b.y - NODE_R - 4}" vector-effect="non-scaling-stroke"/>`;
     }
     const nodes = CHAPTERS.map((t) => {
       const qs = questsOf(t.id), n = qs.filter(q => isDone(q.id)).length;
@@ -626,9 +807,9 @@ export function createCampaign(panel, toggle, api) {
     let h = '';
     if (all) {
       h += `<section class="t-quest t-final"><h2>You did it.</h2>
-        <p class="t-story">Every path is done. You can move around, read, create and delete files, search inside and for files,
-        connect commands with pipes, check the network, edit text in vi, stop programs, act as root and write a script.
-        Ada's machine is yours.</p>
+        <p class="t-story">Every path is done, and the flag is captured. You can move around, read, create and delete files,
+        search inside and for files, connect commands with pipes, check the network, edit text in vi, stop programs,
+        act as root, write a script, and put all of it together to investigate a break-in.</p>
         <p class="t-story">Chase a better score: open any finished path on the map to replay its quests.</p></section>`;
     } else if (!doneCount()) {
       h += `<p class="t-intro">Each path on this map teaches a handful of commands. Start at the top; where the road forks, choose the path you like.

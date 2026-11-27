@@ -1,0 +1,761 @@
+// Training mode: a questline that teaches the Linux command line to people
+// who have never used one. Each quest is checked from outside the machine:
+// the worker reports the learner's shell (working directory, home, which
+// commands are running), the lines it appended to ~/.ash_history, and the
+// state of files the quest names (see probe() in worker.js).
+//
+// Quests are judged by results, not by the commands used to get them: what
+// the terminal showed, where the shell is standing and what the files hold.
+// Quest checks get  s = { out, saw(), line(), cwd, cwd0, home, user, host, ip,
+//                         procs, files, f0, created(), changed(), lines, ran(), replay }
+//   out:   lines the terminal showed since the quest started, prompts left out
+//   files: { path: {type, mode, ino, mtime, size, text, names} | null } for the
+//          quest's `paths`; f0 and cwd0 are the same as they were at the start
+//   lines: command lines typed since the quest started (they count for the score)
+// and a per-quest scratch object `mem`.
+//
+// Quests are grouped into paths. Paths form a map: a path opens once every
+// path it `requires` is finished, and the learner picks which open path to
+// take next. `row` and `col` place the path on the map (cols are 0..2).
+
+const KEY = 'nanite-training-v3';
+const PAGERS = ['less', 'more', 'most'];
+const EDITORS = ['vi', 'vim', 'nano', 'ed', 'emacs'];
+const STATION = '/var/lib/station';
+
+const CHAPTERS = [
+  // basic paths show the command on the card, and their quests can be skipped
+  { id: 'hello', title: 'Hello, machine', icon: 'prompt', row: 0, col: 1, requires: [], basic: true,
+    blurb: 'Your first commands: who you are, where you are, what is here.' },
+  { id: 'around', title: 'Finding your way', icon: 'compass', row: 1, col: 1, requires: ['hello'], basic: true,
+    blurb: 'Move between directories and learn how paths work.' },
+  { id: 'make', title: 'Making things', icon: 'folder', row: 2, col: 0, requires: ['around'],
+    blurb: 'Create, write, copy, rename and delete files.' },
+  { id: 'power', title: 'Power tools', icon: 'search', row: 2, col: 1, requires: ['around'],
+    blurb: 'Get help, search inside files and chain commands together.' },
+  { id: 'net', title: 'Network', icon: 'net', row: 2, col: 2, requires: ['around'],
+    blurb: 'Your address, your gateway, ping and names.' },
+  { id: 'edit', title: 'Editing text', icon: 'pencil', row: 3, col: 0, requires: ['make'],
+    blurb: 'Page through long output and survive the vi editor.' },
+  { id: 'run', title: 'Running the machine', icon: 'cpu', row: 3, col: 1, requires: ['make'],
+    blurb: 'Processes, Ctrl+C, root, and your first script.' },
+  { id: 'vault', title: "Ada's vault", icon: 'key', row: 3, col: 2, requires: ['power', 'make'],
+    blurb: 'Track down the access code Ada hid on this machine.' },
+];
+
+const QUESTS = [
+  // --- hello (basic: the command is shown, the quest can be skipped) -------
+  { ch: 'hello', id: 'whoami', title: 'Say hello',
+    story: 'The big box is a terminal. Instead of clicking, you type a command and press Enter, and the machine answers. Every quest here checks itself: just do it in the terminal.',
+    goal: 'Ask the machine who you are.', try: 'whoami',
+    hint: 'Click in the terminal, type `whoami` and press Enter.',
+    learn: 'A command is a word you type and run with Enter. `whoami` printed your user name: **user**.',
+    // results: your user name on a line of its own, or id's "uid=1001(user)"
+    check: (s) => s.line(s.user) || s.saw(new RegExp(`uid=\\d+\\(${reEsc(s.user)}\\)`)) },
+  { ch: 'hello', id: 'pwd', title: 'Where am I?',
+    story: 'The terminal is always "standing" in one folder, called the working directory. Linux calls folders directories.',
+    goal: 'Print the directory you are in.', try: 'pwd',
+    hint: '`pwd` stands for "print working directory".',
+    learn: 'You are in `/home/user`, your home directory. Paths start at `/`, the top of everything, and each `/` goes one directory deeper. `~` is a shortcut for your home.',
+    check: (s) => s.line(s.cwd) || s.line(s.home) },
+  { ch: 'hello', id: 'ls', title: 'Look around',
+    story: 'Someone left something in your home directory.',
+    goal: 'List the files in this directory.', try: 'ls',
+    hint: '`ls` is short for "list".',
+    learn: '`ls` lists what is in the current directory. There is a file called `welcome.txt`.',
+    check: (s) => s.saw(/(^|[\s/])welcome\.txt(\s|$)/) },
+  { ch: 'hello', id: 'cat-welcome', title: 'A note for you',
+    story: 'Text files can be printed straight into the terminal.',
+    goal: 'Read `welcome.txt`.', try: 'cat welcome.txt',
+    hint: 'Type `cat` followed by a space and the file name. Tip: type `cat wel` and press Tab, and the terminal completes the name for you.',
+    learn: '`cat` prints a file. Most commands take arguments: extra words after the command that say what to work on.',
+    paths: ['~/welcome.txt'], check: (s) => s.shown('~/welcome.txt') },
+  { ch: 'hello', id: 'ls-a', title: 'Hidden things',
+    story: 'Ada mentioned files that start with a dot. Plain `ls` skips them.',
+    goal: 'List all files, hidden ones included.', try: 'ls -a',
+    hint: 'Options change how a command behaves. They start with a dash: `ls -a` means "ls, all files".',
+    learn: 'Options like `-a` start with a dash. Files whose names start with `.` are hidden; they usually hold settings. You found `.ada_note`.',
+    check: (s) => s.saw(/(^|[\s/])\.ada_note(\s|$)/) },
+  { ch: 'hello', id: 'cat-note', title: "Ada's note",
+    story: 'Hidden or not, a file is a file.',
+    goal: 'Read `.ada_note`.', try: 'cat .ada_note',
+    hint: 'Same as before: `cat` and the file name, dot included.',
+    learn: 'Ada says the code is somewhere under `/var/lib/station`. First you need to learn to move around.',
+    paths: ['~/.ada_note'], check: (s) => s.shown('~/.ada_note') },
+
+  // --- finding your way (basic) --------------------------------------------
+  { ch: 'around', id: 'cd-etc', title: 'Into the settings',
+    story: 'The `/etc` directory holds the system\'s settings, as plain text files.',
+    goal: 'Change into the `/etc` directory.', try: 'cd /etc',
+    hint: '`cd` means "change directory". Watch the prompt: it shows where you are.',
+    learn: '`cd /etc` moved you. A path that starts with `/` is absolute: it works from anywhere. The prompt now ends in `/etc$`.',
+    check: (s) => s.cwd === '/etc' && s.cwd0 !== '/etc' },
+  { ch: 'around', id: 'hostname', title: "The machine's name",
+    story: 'Now that you are in `/etc`, you can name files in it directly.',
+    goal: 'Read the file `hostname` in `/etc`.', try: 'cat hostname',
+    hint: 'Because you are in `/etc`, `cat hostname` is enough. From anywhere else you would type `cat /etc/hostname`.',
+    learn: 'A path without a leading `/` is relative: it starts from where you are. This practice machine is called `training`, which is also in your prompt.',
+    check: (s) => s.line(s.host) },
+  { ch: 'around', id: 'cd-up', title: 'One level up',
+    story: 'Every directory has a parent, the one that contains it. Its nickname is `..`.',
+    goal: 'Go up to the parent directory.', try: 'cd ..',
+    hint: 'Type `cd ..` (two dots) and look at the prompt.',
+    learn: '`..` means "the directory above". From `/etc` that is `/`, the root of the whole system. A single `.` means "here".',
+    // result: standing in the parent of where the quest began
+    check: (s) => s.cwd0 !== '/' ? s.cwd === (s.cwd0.replace(/\/[^/]+\/?$/, '') || '/') : s.ran('cd', /\.\./) },
+  { ch: 'around', id: 'cd-home', title: 'Home again',
+    story: 'Wherever you wander, there is always a quick way back.',
+    goal: 'Go back to your home directory.', try: 'cd',
+    hint: '`cd` on its own takes you home. `cd ~` does the same.',
+    learn: '`cd` with no argument goes home. The prompt shows `~` again.',
+    check: (s) => s.cwd === s.home && s.cwd0 !== s.home },
+
+  // From here on the card says what to do, never how: the tool is in the
+  // hint and the full command is behind "Show the answer".
+  // --- making things -------------------------------------------------------
+  { ch: 'make', id: 'mkdir', title: 'A place for your work',
+    story: 'Time to make something of your own, starting with a directory of your own.',
+    goal: 'Create a directory called `projects` in your home.', try: 'mkdir projects',
+    hint: 'The command is `mkdir`, short for "make directory". Give it the new name.',
+    learn: '`mkdir` made a new directory. Linux names are case-sensitive: `projects` and `Projects` are different.',
+    // a replay finds the directory already there; asking for it again is all that is left to do
+    paths: ['~/projects'], check: (s) => s.files['~/projects']?.type === 'dir' && (s.created('~/projects') || (s.replay && s.ran('mkdir'))) },
+  { ch: 'make', id: 'cd-projects', title: 'Step inside',
+    goal: 'Make your new `projects` directory your working directory.', try: 'cd projects',
+    hint: 'You already know how to change directories.',
+    learn: 'You are in `~/projects`. Everything you make next lands here.',
+    check: (s) => { const p = s.home.replace(/\/$/, '') + '/projects'; return s.cwd === p && s.cwd0 !== p; } },
+  { ch: 'make', id: 'touch', title: 'An empty page',
+    goal: 'Create an empty file called `notes.txt` in `~/projects`.', try: 'touch notes.txt',
+    hint: '`touch` creates an empty file if it does not exist yet.',
+    learn: '`touch` made an empty file. Check with `ls`.',
+    paths: ['~/projects/notes.txt'], check: (s) => s.files['~/projects/notes.txt']?.type === 'file' && s.changed('~/projects/notes.txt') },
+  { ch: 'make', id: 'redirect', title: 'Write it down',
+    story: 'Any command that prints to the screen can print into a file instead.',
+    goal: 'Put a line of text of your choice into `notes.txt`, replacing whatever is in it.', try: 'echo "Day 1: I learned the basics" > notes.txt',
+    hint: '`echo` prints the text you give it. Put `>` and a file name after it to send that text into the file.',
+    learn: '`>` sends output into a file and replaces what was there. Careful: it does not ask first.',
+    paths: ['~/projects/notes.txt'],
+    // result: new text in the file, and the old text gone rather than added to
+    check: (s) => {
+      const p = '~/projects/notes.txt', a = s.f0[p]?.text || '', b = s.files[p]?.text || '';
+      return s.changed(p) && b.trim() !== '' && !(a.trim() && b !== a && b.startsWith(a));
+    } },
+  { ch: 'make', id: 'append', title: 'Add another line',
+    goal: 'Add a second line to `notes.txt` without erasing the first.', try: 'echo "Day 2: making files" >> notes.txt',
+    hint: 'A single `>` replaces the file. There is a double version that adds to the end.',
+    learn: '`>>` appends; `>` overwrites. Run `cat notes.txt` to see both lines.',
+    paths: ['~/projects/notes.txt'],
+    // result: the old text still first, with more lines after it
+    check: (s) => {
+      const p = '~/projects/notes.txt', a = s.f0[p]?.text || '', b = s.files[p]?.text || '';
+      const n = (t) => t.trim() ? t.trim().split('\n').length : 0;
+      return a.trim() ? b.startsWith(a) && n(b) > n(a) : s.changed(p) && n(b) >= 2;
+    } },
+  { ch: 'make', id: 'cp', title: 'Make a copy',
+    goal: 'Make a copy of `notes.txt` called `backup.txt`.', try: 'cp notes.txt backup.txt',
+    hint: 'The copy command is `cp`. It takes the original first, then the new name.',
+    learn: '`cp source destination` copies. The original stays as it was.',
+    paths: ['~/projects/notes.txt', '~/projects/backup.txt'],
+    check: (s) => { const b = s.files['~/projects/backup.txt']; return b?.type === 'file' && s.changed('~/projects/backup.txt') && b.text === s.files['~/projects/notes.txt']?.text; } },
+  { ch: 'make', id: 'mv', title: 'Rename it',
+    goal: 'Rename `backup.txt` to `old.txt`.', try: 'mv backup.txt old.txt',
+    hint: 'Linux has no separate rename: you move the file to a new name with `mv`. (Replaying? Make `backup.txt` again first.)',
+    learn: '`mv` moves or renames. `mv old.txt ~/` would move it to your home instead.',
+    paths: ['~/projects/backup.txt', '~/projects/old.txt'],
+    // result: backup.txt gone and old.txt holding what it held (the same file, or a copy of it)
+    check: (s) => {
+      const b0 = s.f0['~/projects/backup.txt'], o = s.files['~/projects/old.txt'];
+      return !!b0 && !s.files['~/projects/backup.txt'] && o?.type === 'file' && (o.ino === b0.ino || o.text === b0.text);
+    },
+    nudge: (s) => !s.f0['~/projects/backup.txt'] ? 'There was no `backup.txt` when this quest began. Make one again, then rename it.' : '' },
+  { ch: 'make', id: 'rm', title: 'Clean up',
+    goal: 'Delete `old.txt`.', try: 'rm old.txt',
+    hint: 'The command is `rm`, for "remove". Tiny Core asks `remove \'old.txt\'?` first: type `y` and press Enter.',
+    learn: '`rm` deletes for good: there is no trash can. Tiny Core makes it ask first, but many Linux systems do not, so read the line before you press Enter.',
+    paths: ['~/projects/old.txt'], check: (s) => !!s.f0['~/projects/old.txt'] && !s.files['~/projects/old.txt'],
+    nudge: (s) => !s.f0['~/projects/old.txt'] ? 'There was no `old.txt` when this quest began. Make one again, then delete it.' : '' },
+
+  // --- power tools ---------------------------------------------------------
+  { ch: 'power', id: 'help', title: 'Ask for help',
+    story: 'Nobody remembers every option. Commands can describe themselves.',
+    goal: 'Get the list-files command to describe its own options.', try: 'ls --help',
+    hint: 'Almost every command understands the option `--help`.',
+    learn: '`--help` lists a command\'s options. Every command here is part of BusyBox; `busybox --help` lists them all.',
+    check: (s) => s.saw(/Usage: ls\b/) },
+  { ch: 'power', id: 'grep', title: 'Search inside files',
+    story: '`/etc/passwd` lists every account on the system, one per line.',
+    goal: 'Show only the line about your account in `/etc/passwd`.', try: 'grep user /etc/passwd',
+    hint: '`grep` prints only the lines of a file that contain a word: the word first, then the file.',
+    learn: '`grep` finds lines that match. The fields are separated by `:`: name, password placeholder, user number, group, comment, home and shell.',
+    // result: your account's line, and not the whole file (root's line is the first one)
+    check: (s) => s.block([new RegExp(`^${reEsc(s.user)}:[^:]*:\\d+:`)], [/^root:[^:]*:0:/]) },
+  { ch: 'power', id: 'pipe', title: 'Connect commands',
+    story: 'The output of one command can be fed straight into another.',
+    goal: 'Count how many programs are in `/bin`, without counting by hand.', try: 'ls /bin | wc -l',
+    hint: '`wc -l` counts lines. The `|` key (a pipe) sends one command\'s output into the next.',
+    learn: 'Pipes let small commands work together. That is the core idea of the Linux command line.',
+    // result: the number itself (find also counts /bin, hence the + 1)
+    paths: ['/bin'], check: (s) => {
+      const n = s.files['/bin']?.names?.length;
+      return !!n && s.out.some(l => /^\s*\d+\s*$/.test(l) && [n, n + 1].includes(Number(l)));
+    } },
+  { ch: 'power', id: 'find', title: 'Find files by name',
+    story: 'Searching inside files is one thing. Sometimes you need the files themselves.',
+    goal: 'List every file under `/etc` whose name ends in `.conf`.', try: 'find /etc -name "*.conf"',
+    hint: '`find` takes where to look, then a test such as `-name`. A `*` in the name matches anything.',
+    learn: '`find` walks through directories and prints the paths that match. `*` is a wildcard: `*.conf` means "anything ending in .conf".',
+    // result: one listing naming every .conf file directly in /etc and none of
+    // the others, however it was made (find, ls with a wildcard, ls | grep ...)
+    paths: ['/etc'], check: (s) => {
+      const names = s.files['/etc']?.names || [];
+      const word = (n) => new RegExp(`(^|[\\s/])${reEsc(n)}(\\s|$)`);
+      const confs = names.filter(n => n.endsWith('.conf'));
+      return confs.length > 0 && s.block(confs.map(word), names.filter(n => !n.endsWith('.conf')).map(word));
+    } },
+
+  // --- network -------------------------------------------------------------
+  { ch: 'net', id: 'ifconfig', title: 'Your address',
+    story: 'This practice machine has a network card, `eth0`, plugged into a small network of its own.',
+    goal: "Find this machine's IP address.", try: 'ifconfig eth0',
+    hint: '`ifconfig` shows the network interfaces. Look for `inet addr`.',
+    learn: '`inet addr` is this machine\'s IP address, something like `10.0.2.15`. A router handed it out when the machine booted (that is DHCP).',
+    check: (s) => !!s.ip && s.saw(new RegExp(`(^|[^\\d.])${reEsc(s.ip)}([^\\d.]|$)`)) },
+  { ch: 'net', id: 'route', title: 'The way out',
+    goal: 'Find out where this machine sends traffic for other networks.', try: 'route -n',
+    hint: 'The routing table holds the answer; `route` shows it, and `-n` prints numbers instead of names.',
+    learn: 'The `0.0.0.0` line is the default route: anything not on this network goes to the gateway, `10.0.2.2`.',
+    check: (s) => s.saw(/^(0\.0\.0\.0|default)\s+(10\.0\.2\.2|gateway)\b/) },
+  { ch: 'net', id: 'ping', title: 'Anybody there?',
+    goal: 'Check that the gateway answers, three times.', try: 'ping -c 3 gateway',
+    hint: '`ping` sends small "are you there?" packets. `-c` sets how many; without it, stop with Ctrl+C. The gateway is reachable by the name `gateway`.',
+    learn: 'Each reply shows how long the round trip took. `ping` is the first thing to try when the network seems broken.',
+    check: (s) => s.out.filter(l => /bytes from (10\.0\.2\.2|gateway)\b/.test(l)).length >= 3 },
+  { ch: 'net', id: 'dns', title: 'Names and numbers',
+    story: 'You reached the gateway by name. Something turned that name into an address.',
+    goal: 'Ask the name server which address the name `gateway` has.', try: 'nslookup gateway',
+    hint: '`nslookup` asks a DNS server about a name.',
+    learn: 'DNS turns names into addresses. `cat /etc/resolv.conf` shows which server this machine asks.',
+    // result: the name and its address side by side, from any tool that resolved it
+    check: (s) => s.saw(/\bgateway\b.*\b10\.0\.2\.2\b|\b10\.0\.2\.2\b.*\bgateway\b/) },
+
+  // --- editing -------------------------------------------------------------
+  { ch: 'edit', id: 'less', title: 'Long reads',
+    story: 'Some output is far longer than the screen, and scrolls straight past.',
+    goal: 'Page through a long listing of `/bin` one screen at a time, then get back to the prompt.', try: 'ls -l /bin | less',
+    hint: 'Pipe the listing into `less`. Space goes down a page, `b` goes back, `/word` searches and `q` quits.',
+    learn: 'Pipe anything into `less` to read it at your own pace. Press `q` to get back to the prompt.',
+    // what is being judged here is paging itself: a pager ran, and was left again
+    check: (s, mem) => { const on = s.procs.some(p => PAGERS.includes(p)); if (on) mem.saw = true; return mem.saw && !on; } },
+  { ch: 'edit', id: 'vi-write', title: 'Write with vi',
+    story: 'One text editor is on nearly every Linux system: vi. It has modes: in normal mode keys are commands, in insert mode they type text.',
+    goal: 'Write a new line into `poem.txt` with vi, save it, and leave the editor.', try: 'vi poem.txt',
+    hint: 'Open the file with `vi` and its name. Press `i` to insert and type. Press Esc, then type `:wq` and Enter to write and quit.',
+    learn: '`i` inserts, Esc returns to normal mode, `:w` writes and `:q` quits. Together, `:wq`.',
+    paths: ['~/poem.txt', '~/projects/poem.txt'], par: 2, parTime: 120,
+    // the skill is the editor, so one must have run; the result is a saved, non-empty poem
+    check: (s, mem) => {
+      const on = s.procs.some(p => EDITORS.includes(p));
+      if (on) mem.saw = true;
+      return mem.saw && !on && ['~/poem.txt', '~/projects/poem.txt'].some(p => s.changed(p) && s.files[p].text?.trim());
+    } },
+  { ch: 'edit', id: 'vi-escape', title: 'Escape from vi',
+    story: 'Everyone gets stuck in vi once. Here is the escape hatch.',
+    goal: 'Open `poem.txt` in vi, change something, and leave without saving the change.', try: 'vi poem.txt',
+    hint: 'Make any change, press Esc, then type `:q!` and Enter. The `!` means "quit anyway, throw my changes away".',
+    learn: '`:q!` quits without saving. Your poem is unchanged; check with `cat poem.txt`.',
+    paths: ['~/poem.txt', '~/projects/poem.txt'], parTime: 90,
+    check: (s, mem) => {
+      const on = s.procs.some(p => EDITORS.includes(p));
+      if (on) mem.saw = true;
+      const poems = ['~/poem.txt', '~/projects/poem.txt'].filter(p => s.f0[p]);
+      return mem.saw && !on && poems.length > 0 && poems.every(p => s.files[p]?.text === s.f0[p].text);
+    } },
+
+  // --- the vault -----------------------------------------------------------
+  { ch: 'vault', id: 'station', title: 'The station',
+    story: `Ada's note pointed at \`${STATION}\`. Time to look.`,
+    goal: `See what is inside the station's \`logs\` directory.`, try: `ls ${STATION}/logs`,
+    hint: 'Listing works on any directory, not just the one you are in: give it the full path.',
+    learn: 'Two dozen logs, one per day. Reading each one would take a while.',
+    check: (s) => s.saw('day-01.log') && s.saw('day-24.log') },
+  { ch: 'vault', id: 'hunt', title: 'The hunt',
+    story: 'Somewhere in those logs is a line with the words ACCESS CODE. Reading them one by one would take all day.',
+    goal: 'Find the line with the access code, searching every log at once.', try: `grep -r "ACCESS CODE" ${STATION}`,
+    hint: 'The search-inside-files command can search a whole directory with `-r`. Put words with spaces in quotes.',
+    learn: '`-r` means recursive: into every directory below. The line printed shows the file name and the code.',
+    parTime: 90, check: (s, mem, st) => s.saw(st.code) },
+  { ch: 'vault', id: 'answer', title: 'Report in',
+    goal: 'Save the code you found into a file called `answer.txt` in your home.', try: 'echo "PASTE-THE-CODE" > ~/answer.txt',
+    hint: 'Write it the same way you wrote `notes.txt`. `~/answer.txt` names the file in your home from anywhere. Uppercase matters.',
+    learn: 'Code accepted. You can now find, read and write anything you have permission for.',
+    paths: ['~/answer.txt'], parTime: 60,
+    check: (s, mem, st) => s.changed('~/answer.txt') && (s.files['~/answer.txt']?.text || '').toUpperCase().includes(st.code),
+    nudge: (s) => s.files['~/answer.txt']?.text?.trim() ? '`answer.txt` does not hold the right code yet. Check the line the search printed, and look at what you saved.' : '' },
+
+  // --- running the machine -------------------------------------------------
+  { ch: 'run', id: 'ps', title: "What's running?",
+    story: 'Every running program is a process, with a number called its PID.',
+    goal: 'List the processes running in your session.', try: 'ps',
+    hint: 'The command is two letters: `ps`, for "process status".',
+    learn: '`ps` lists processes. Even this small system is running a dozen of them.',
+    check: (s) => s.saw(/^\s*PID\s+\S/) },
+  { ch: 'run', id: 'interrupt', title: 'Stop!',
+    story: 'Sometimes a program takes too long, or never ends.',
+    goal: 'Start a command that waits for five minutes, then stop it before it finishes.', try: 'sleep 300',
+    hint: '`sleep` waits for a number of seconds. While it waits, hold Ctrl and press C (the ^C key on a phone).',
+    learn: 'Ctrl+C interrupts the program in front of you. Ctrl+Z pauses it instead; `fg` brings it back.',
+    // result: a sleep that ended well before its five minutes were up
+    parTime: 40, check: (s, mem) => {
+      const on = s.procs.includes('sleep');
+      if (on) mem.since ??= Date.now();
+      return !!mem.since && !on && Date.now() - mem.since < 280000;
+    } },
+  { ch: 'run', id: 'sudo', title: 'Superuser',
+    story: 'Some things only the administrator, called root, may do.',
+    goal: 'Ask the machine who you are, but as root.', try: 'sudo whoami',
+    hint: 'Put `sudo` in front of a command to run it as root.',
+    learn: '`sudo` runs one command as root. Root can change or delete anything, so use it only when a command needs it.',
+    check: (s) => s.line('root') || s.saw(/\buid=0\(root\)/) },
+  { ch: 'run', id: 'script', title: 'Your first script',
+    story: 'A script is a text file full of commands. To run it like a program, it must be marked executable.',
+    goal: 'Create `hello.sh` in `~/projects` holding a command that prints a greeting, and make it executable.',
+    try: "echo 'echo Hello from my script' > hello.sh && chmod +x hello.sh",
+    hint: 'Write the file like you wrote `notes.txt`; its text is itself an `echo` command. Then `chmod +x` adds the execute permission.',
+    learn: '`chmod +x` sets the execute permission. `ls -l` shows permissions as letters like `-rwxr-xr-x`.',
+    paths: ['~/projects/hello.sh', '~/hello.sh'], par: 2, parTime: 120,
+    check: (s) => ['~/projects/hello.sh', '~/hello.sh'].some(p => s.files[p]?.type === 'file' && (s.files[p].mode & 0o111) && s.files[p].text?.trim() && s.changed(p)) },
+  { ch: 'run', id: 'run-script', title: 'Run it',
+    goal: 'Run your script.', try: './hello.sh',
+    hint: 'Programs in the current directory need `./` in front of their name.',
+    learn: '`./` means "the file right here". The shell looks for other commands in a list of directories called `PATH`; try `echo $PATH`.',
+    // result: what the script says it prints, on a line of its own
+    paths: ['~/projects/hello.sh', '~/hello.sh'], check: (s) => {
+      const said = ['~/projects/hello.sh', '~/hello.sh'].flatMap(p => (s.files[p]?.text || '').split('\n'))
+        .map(l => l.match(/^\s*(?:echo|printf)\s+(?:-\w+\s+)?(.*?)\s*$/)?.[1]).filter(Boolean)
+        .map(a => a.replace(/^(['"])(.*)\1$/, '$2').replace(/\\n$/, '').trim()).filter(Boolean);
+      return said.some(t => s.line(t)) || s.ran('hello.sh') || s.ran('sh', /hello\.sh/);
+    } },
+];
+// --- the story's files -----------------------------------------------------
+function storyFiles(code) {
+  const pick = (arr, i) => arr[i % arr.length];
+  const events = ['reactor nominal', 'dock 2 sealed', 'coffee machine offline', 'antenna realigned', 'night shift handover',
+    'backup completed', 'cargo scan: 14 crates', 'solar array at 97%', 'airlock cycle ok', 'telemetry uplink ok',
+    'filter replaced', 'ping from relay: 42 ms'];
+  const hide = 7 + (parseInt(code.slice(3, 5), 16) % 17);
+  const files = [];
+  for (let d = 1; d <= 24; d++) {
+    const lines = [];
+    for (let h = 0; h < 6; h++) {
+      lines.push(`2026-03-${String(d).padStart(2, '0')} ${String(2 + h * 4).padStart(2, '0')}:00 ${pick(events, d * 7 + h * 5)}`);
+      if (d === hide && h === 3) lines.push(`2026-03-${String(d).padStart(2, '0')} 13:37 ACCESS CODE: ${code}`);
+    }
+    files.push({ path: `${STATION}/logs/day-${String(d).padStart(2, '0')}.log`, text: lines.join('\n') + '\n', owner: 'root' });
+  }
+  files.push({ path: `${STATION}/README`, owner: 'root', text: 'Station logs, one file per day. -- Ada\n' });
+  files.push({ path: '~/welcome.txt', owner: 'user', keep: true, text:
+`Welcome aboard, operator.
+
+I'm Ada. I ran this machine before you. Before I left, I hid the
+station's access code somewhere on this system. Find it, and the
+machine is yours.
+
+My next note is hidden. Good operators look at everything,
+including files whose names start with a dot.
+` });
+  files.push({ path: '~/.ada_note', owner: 'user', keep: true, text:
+`You found a hidden file. Nice.
+
+The access code is in one of the logs under ${STATION}.
+There are a lot of them. Don't read them one by one:
+learn to search.
+
+-- Ada
+` });
+  return files;
+}
+
+// --- helpers -----------------------------------------------------------------
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const rich = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+function commands(lines) {
+  return lines.flatMap(l => l.split(/\s*(?:&&|\|\||;|\|)\s*/)).map(s => s.trim()).filter(Boolean).map((s) => {
+    const w = s.split(/\s+/);
+    return { name: w[0], args: w.slice(1).join(' ') };
+  });
+}
+// Lines in `cur` that were not in `prev`. The history file is trimmed from
+// the front once it is full, so line counts alone are not enough.
+function newLines(prev, cur) {
+  if (!prev.length) return cur;
+  for (let j = cur.length; j > 0; j--) {
+    const n = Math.min(j, prev.length, 8);
+    let ok = true;
+    for (let t = 0; t < n && ok; t++) ok = cur[j - 1 - t] === prev[prev.length - 1 - t];
+    if (ok) return cur.slice(j);
+  }
+  return cur;
+}
+const newCode = () => 'NX-' + Array.from(crypto.getRandomValues(new Uint8Array(3)), b => b.toString(16).padStart(2, '0')).join('').toUpperCase().replace(/^(.{4})/, '$1-');
+
+
+// --- scoring -------------------------------------------------------------------
+// A completed quest scores up to 100: 50 for commands (each command line
+// beyond the quest's par costs 12) and 50 for time (full marks within par
+// time, falling to nothing at four times par). Skipped quests score nothing.
+const parOf = (q) => ({ cmds: q.par || 1, secs: q.parTime || (trackById(q.ch).basic ? 30 : 45) });
+function scoreOf(q, cmds, secs) {
+  const par = parOf(q);
+  const c = Math.max(0, 50 - 12 * Math.max(0, cmds - par.cmds));
+  const t = secs <= par.secs ? 50 : Math.max(0, Math.round(50 * (1 - (secs - par.secs) / (3 * par.secs))));
+  return c + t;
+}
+const clock = (secs) => `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, '0')}`;
+// a shell prompt line, "user@training:~$ ls": what was typed, not what was shown
+const PROMPT = /^[\w.-]+@[\w.-]+:\S*[#$](\s|$)/;
+const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+// how a result was earned: "2 commands · 0:41"
+const usage = (cmds, secs) => `<span class="t-use" title="Commands typed and time taken">${plural(cmds, 'command')} · ${clock(secs)}</span>`;
+
+// --- the panel ---------------------------------------------------------------
+// api: { show(on), probe(paths) -> Promise, plant(files), send(text), focus(), toast(text, kind) }
+// The quests run on their own machine; show(on) puts it (or the main one) on screen.
+const trackById = (id) => CHAPTERS.find(t => t.id === id);
+const questById = (id) => QUESTS.find(q => q.id === id);
+const questsOf = (id) => QUESTS.filter(q => q.ch === id);
+const MAP_X = [17, 50, 83], MAP_TOP = 38, MAP_ROW = 104, NODE_R = 23;
+
+export function createCampaign(panel, toggle, api) {
+  let st = load();
+  // the attempt in progress: what was typed and how long it has taken
+  let lines = [], mem = {}, secs = 0, lastTick = 0;
+  let prevHist = null, planted = false, busy = false, justDone = null, timer = null, nudge = '';
+
+  function load() {
+    try {
+      const s = JSON.parse(localStorage.getItem(KEY));
+      if (s && s.results && Array.isArray(s.skipped) && s.code) return s;
+    } catch {}
+    return { on: false, results: {}, skipped: [], track: null, cur: null, view: 'map', code: newCode() };
+  }
+  const save = () => localStorage.setItem(KEY, JSON.stringify(st));
+  const isDone = (id) => !!st.results[id] || st.skipped.includes(id);
+  const doneCount = () => QUESTS.filter(q => isDone(q.id)).length;
+  const trackDone = (id) => questsOf(id).every(q => isDone(q.id));
+  const trackOpen = (t) => t.requires.every(trackDone);
+  const nextIn = (id) => questsOf(id).find(q => !isDone(q.id)) || null;
+  const totalScore = (qs = QUESTS) => qs.reduce((n, q) => n + (st.results[q.id]?.score || 0), 0);
+  // commands and time behind the best results, summed
+  const totalUse = (qs = QUESTS) => {
+    const rs = qs.map(q => st.results[q.id]).filter(Boolean);
+    return usage(rs.reduce((n, r) => n + r.cmds, 0), rs.reduce((n, r) => n + r.secs, 0));
+  };
+  const quest = () => st.view === 'quest' && st.cur ? questById(st.cur) : null;
+  // a new attempt: nothing typed, nothing shown, the clock at zero
+  const fresh = () => { lines = []; mem = {}; nudge = ''; secs = 0; lastTick = performance.now(); api.mark(); };
+
+  function setOn(on) {
+    st.on = on; save();
+    panel.hidden = !on;
+    toggle.classList.toggle('on', on);
+    toggle.setAttribute('aria-pressed', on);
+    clearInterval(timer);
+    api.show(on);
+    lastTick = performance.now();
+    if (on) { timer = setInterval(tick, 1000); render(); check(); }
+  }
+
+  // time counts only while the quest is on screen and the tab is visible
+  function tick() {
+    const now = performance.now();
+    if (quest() && document.visibilityState === 'visible') secs += Math.min(now - lastTick, 3000) / 1000;
+    lastTick = now;
+    const live = panel.querySelector('.t-live-time');
+    if (live) live.textContent = clock(secs);
+    if (Math.floor(now / 1500) !== Math.floor((now - 1000) / 1500)) check();
+  }
+
+  function play(id) {
+    const q = questById(id);
+    if (!q || !trackOpen(trackById(q.ch))) return;
+    st.track = q.ch; st.cur = id; st.view = 'quest'; justDone = null; fresh(); save();
+    render(); api.focus();
+    check();                                  // note how things stand before the learner starts
+  }
+  function openPath(id) { st.track = id; st.view = 'path'; justDone = null; save(); render(); }
+  function toMap() { st.view = 'map'; save(); render(); }
+
+  // where to go once a quest is finished or skipped
+  function afterQuest(q, replay) {
+    const next = nextIn(q.ch);
+    if (replay) { st.view = 'path'; st.cur = null; }
+    else if (next) { st.cur = next.id; st.view = 'quest'; }
+    else {
+      st.cur = null; st.view = 'map';
+      const all = CHAPTERS.every(t => trackDone(t.id));
+      const opened = CHAPTERS.filter(t => t.requires.includes(q.ch) && trackOpen(t) && !trackDone(t.id));
+      api.toast(all ? 'Training complete. The machine is yours.'
+        : `Path complete: ${trackById(q.ch).title}` + (opened.length ? ` · ${plural(opened.length, 'new path')} open` : ''));
+    }
+    fresh(); save();
+  }
+
+  // s: the probe that showed the quest done; it is also where the next quest starts from
+  function complete(q, s) {
+    const cmds = lines.length, took = Math.round(secs), score = scoreOf(q, cmds, took);
+    const prev = st.results[q.id];
+    const replay = isDone(q.id);
+    st.results[q.id] = !prev || score > prev.score ? { score, cmds, secs: took, plays: (prev?.plays || 0) + 1 } : { ...prev, plays: prev.plays + 1 };
+    st.skipped = st.skipped.filter(id => id !== q.id);
+    justDone = { q, score, cmds, secs: took, best: prev && score > prev.score ? 'new best' : prev ? `best ${prev.score}` : '' };
+    api.toast(`${q.title}: ${score} points${justDone.best ? ` (${justDone.best})` : ''}`);
+    afterQuest(q, replay);
+    if (s) mem.base = { cwd: s.cwd, files: s.files };
+  }
+
+  function skip(q) {
+    if (!trackById(q.ch).basic) return;
+    if (!st.results[q.id] && !st.skipped.includes(q.id)) st.skipped.push(q.id);
+    justDone = null;
+    afterQuest(q, false);
+    render(); api.focus();
+  }
+  function skipPath(id) {
+    if (!trackById(id).basic) return;
+    for (const q of questsOf(id)) if (!isDone(q.id)) st.skipped.push(q.id);
+    afterQuest(questsOf(id).at(-1), false);
+    render();
+  }
+
+  async function check() {
+    if (!st.on || busy) return;
+    busy = true;
+    try {
+      const q0 = quest();
+      // also look at the next quest's files, to know where it starts from
+      const after = q0 && questsOf(q0.ch)[questsOf(q0.ch).indexOf(q0) + 1];
+      const s = await api.probe([...new Set([...(q0?.paths || []), ...(after?.paths || [])])]);
+      if (!s?.ready) return;
+      if (!planted) { api.plant(storyFiles(st.code)); planted = true; }
+      if (prevHist === null) { prevHist = s.history; return; }   // earlier commands do not count
+      const typed = newLines(prevHist, s.history);
+      prevHist = s.history;
+      const q = quest();
+      if (!q || q !== q0) return;             // on the map, or the quest changed while we looked
+      lines.push(...typed);
+      mem.base ??= { cwd: s.cwd, files: s.files };          // how things stood when the quest began
+      if (!q.check(view(s), mem, st)) {
+        const n = q.nudge?.(view(s)) || '';
+        if (n !== nudge) { nudge = n; render(); }
+        const live = panel.querySelector('.t-live-cmds');
+        if (live) live.textContent = plural(lines.length, 'command');
+        return;
+      }
+      complete(q, s); render(true);
+    } finally { busy = false; }
+  }
+
+  // What a check gets to judge by. Quests are judged by results: what the
+  // terminal showed (out), where the shell is (cwd) and what the files hold,
+  // compared with how things stood when the quest began (cwd0, f0). The
+  // commands typed (lines, ran) count toward the score, and serve only as a
+  // fallback in a few checks.
+  function view(s) {
+    const cmds = commands(lines);
+    // out: everything shown; blocks: the output of each command on its own
+    const blocks = [[]];
+    for (const l of api.screen()) {
+      if (PROMPT.test(l)) blocks.push([]);
+      else blocks[blocks.length - 1].push(l.trimEnd());
+    }
+    const out = blocks.flat();
+    const f0 = mem.base.files;
+    const has = (ls, m) => ls.some(l => typeof m === 'string' ? l.includes(m) : m.test(l));
+    return { ...s, lines, out, cwd0: mem.base.cwd, f0, replay: isDone(st.cur),
+      // one command's output shows all of `yes` and none of `no`
+      block: (yes, no = []) => blocks.some(b => yes.every(m => has(b, m)) && !no.some(m => has(b, m))),
+      ran: (name, re) => cmds.some(c => (c.name === name || c.name.endsWith('/' + name)) && (!re || re.test(c.args))),
+      saw: (m) => out.some(l => typeof m === 'string' ? l.includes(m) : m.test(l)),
+      line: (text) => !!text && out.some(l => l.trim() === text),
+      // read: most of the file's lines appeared on screen, whatever printed them
+      shown: (p, part = 0.6) => {
+        const want = (s.files[p]?.text || '').split('\n').map(l => l.trim()).filter(Boolean);
+        const seen = new Set(out.map(l => l.trim()));
+        return want.length > 0 && want.filter(l => seen.has(l)).length >= Math.ceil(want.length * part);
+      },
+      // made during this quest (a new file, or a new one in its place)
+      created: (p) => !!s.files[p] && (!f0[p] || f0[p].ino !== s.files[p].ino),
+      // made or modified during this quest
+      changed: (p) => { const a = f0[p], b = s.files[p]; return !!b && (!a || a.ino !== b.ino || a.mtime !== b.mtime || a.mode !== b.mode); },
+    };
+  }
+
+  // --- rendering ---------------------------------------------------------------
+  function mapHtml() {
+    const rows = Math.max(...CHAPTERS.map(t => t.row)) + 1;
+    const h = MAP_TOP * 2 + (rows - 1) * MAP_ROW + 12;
+    const pos = (t) => ({ x: MAP_X[t.col], y: MAP_TOP + t.row * MAP_ROW });
+    let edges = '';
+    for (const t of CHAPTERS) for (const r of t.requires) {
+      const a = pos(trackById(r)), b = pos(t), ym = (a.y + b.y) / 2;
+      const cls = trackDone(t.id) ? 'done' : trackDone(r) ? 'open' : '';
+      // start below the label, end above the circle
+      edges += `<path class="${cls}" d="M${a.x} ${a.y + NODE_R + 26} C${a.x} ${ym + 13} ${b.x} ${ym} ${b.x} ${b.y - NODE_R - 4}" vector-effect="non-scaling-stroke"/>`;
+    }
+    const nodes = CHAPTERS.map((t) => {
+      const qs = questsOf(t.id), n = qs.filter(q => isDone(q.id)).length;
+      const state = trackDone(t.id) ? 'done' : st.track === t.id && st.view !== 'map' ? 'active' : trackOpen(t) ? 'open' : 'locked';
+      const need = t.requires.filter(r => !trackDone(r)).map(r => trackById(r).title).join(' and ');
+      const tip = state === 'locked' ? `Locked: finish ${need} first` : state === 'done' ? `Completed · ${totalScore(qs)} points · replay any quest` : t.blurb;
+      const { x, y } = pos(t);
+      const badge = state === 'done' ? '<i class="t-badge">✓</i>' : state === 'locked' ? '<i class="t-badge"><svg class="i"><use href="#i-lock"/></svg></i>' : '';
+      return `<button class="t-node ${state}" data-path="${t.id}" style="left:${x}%;top:${y}px;--p:${n / qs.length}"
+        title="${esc(tip)}" aria-label="${esc(t.title)}: ${esc(tip)}"${state === 'locked' ? ' aria-disabled="true"' : ''}>
+        <span class="t-ring"><svg class="i"><use href="#i-t-${t.icon}"/></svg>${badge}</span>
+        <span class="t-nlabel">${esc(t.title)}</span></button>`;
+    }).join('');
+    return `<div class="t-map" style="height:${h}px">
+      <svg class="t-edges" viewBox="0 0 100 ${h}" preserveAspectRatio="none" aria-hidden="true">${edges}</svg>${nodes}</div>`;
+  }
+
+  function mapView() {
+    const all = CHAPTERS.every(t => trackDone(t.id));
+    const open = CHAPTERS.filter(t => trackOpen(t) && !trackDone(t.id));
+    let h = '';
+    if (all) {
+      h += `<section class="t-quest t-final"><h2>You did it.</h2>
+        <p class="t-story">Every path is done. You can move around, read, create and delete files, search inside and for files,
+        connect commands with pipes, check the network, edit text in vi, stop programs, act as root and write a script.
+        Ada's machine is yours.</p>
+        <p class="t-story">Chase a better score: open any finished path on the map to replay its quests.</p></section>`;
+    } else if (!doneCount()) {
+      h += `<p class="t-intro">Each path on this map teaches a handful of commands. Start at the top; where the road forks, choose the path you like.
+        Some paths open only when two others are done. Already know the basics? Open a path and skip it.</p>`;
+    } else {
+      h += `<p class="t-intro">${open.length > 1 ? 'The road forks. Choose your next path.' : 'Your next path is open.'}
+        Click a finished path to replay its quests.</p>`;
+    }
+    if (doneCount()) h += `<div class="t-score"><b>${totalScore()}</b> points · ${totalUse()}</div>`;
+    h += mapHtml();
+    if (open.length) {
+      h += '<div class="t-choices">' + open.map((t) => {
+        const qs = questsOf(t.id), n = qs.filter(q => isDone(q.id)).length;
+        return `<button class="t-choice" data-start="${t.id}">
+          <span class="t-cicon"><svg class="i"><use href="#i-t-${t.icon}"/></svg></span>
+          <span class="t-ctext"><b>${esc(t.title)}</b><span>${esc(t.blurb)}</span></span>
+          <span class="t-cmeta">${n ? `${n}/${qs.length}` : plural(qs.length, 'quest')}</span></button>`;
+      }).join('') + '</div>';
+    }
+    return h;
+  }
+
+  function pathView() {
+    const t = trackById(st.track), qs = questsOf(t.id), next = nextIn(t.id);
+    let h = `<section class="t-path">
+      <div class="t-step">${t.basic ? 'Basics · skippable' : 'Path'} · ${qs.filter(q => isDone(q.id)).length} of ${qs.length} done</div>
+      <h2>${esc(t.title)}</h2><p class="t-story">${esc(t.blurb)}</p>
+      <div class="t-score"><b>${totalScore(qs)}</b> points · ${totalUse(qs)}</div>
+      <div class="t-actions">
+        ${next ? `<button class="btn primary" data-play="${next.id}">${qs.some(q => isDone(q.id)) ? 'Continue' : 'Start'}</button>` : ''}
+        ${next && t.basic ? '<button class="btn t-skippath">I know these: skip the path</button>' : ''}
+      </div></section>
+      <ol class="t-qlist">${qs.map((q) => {
+        const r = st.results[q.id], sk = st.skipped.includes(q.id);
+        const state = r ? 'ok' : sk ? 'skip' : q === next ? 'now' : '';
+        const meta = r ? `${usage(r.cmds, r.secs)}<b>${r.score}</b>` : sk ? '<span>skipped</span>' : '';
+        const btn = r || sk ? `<button class="btn t-mini" data-play="${q.id}" title="Play this quest again">Replay</button>`
+          : q === next ? `<button class="btn t-mini" data-play="${q.id}">Play</button>` : '';
+        return `<li class="${state}"><span class="t-qt">${esc(q.title)}</span><span class="t-qm">${meta}</span>${btn}</li>`;
+      }).join('')}</ol>`;
+    return h;
+  }
+
+  function questView(q) {
+    const t = trackById(q.ch), qs = questsOf(q.ch), r = st.results[q.id];
+    const par = parOf(q);
+    return `<section class="t-quest">
+        <div class="t-step">Quest ${qs.indexOf(q) + 1} of ${qs.length}${isDone(q.id) ? ` · replay${r ? ` · best ${r.score}` : ''}` : ''}</div>
+        <h2>${esc(q.title)}</h2>
+        ${q.story ? `<p class="t-story">${rich(q.story)}</p>` : ''}
+        <div class="t-goal"><span>Goal</span>${rich(q.goal)}</div>
+        ${nudge ? `<p class="t-nudge">${rich(nudge)}</p>` : ''}
+        ${t.basic ? `<div class="t-try"><code>${esc(q.try)}</code><button class="btn t-type" title="Put this on the command line; you press Enter">Type it</button></div>` : ''}
+        <div class="t-live" title="Par: ${plural(par.cmds, 'command')} in ${clock(par.secs)}">
+          <span><svg class="i"><use href="#i-t-prompt"/></svg><span class="t-live-cmds">${plural(lines.length, 'command')}</span></span>
+          <span><svg class="i"><use href="#i-clock"/></svg><span class="t-live-time">${clock(secs)}</span></span>
+          <span class="t-par">par ${par.cmds} · ${clock(par.secs)}</span>
+        </div>
+        <details class="t-hint"><summary>Hint</summary><p>${rich(q.hint)}</p></details>
+        ${t.basic ? '' : `<details class="t-hint t-answer"><summary>Show the answer</summary>
+          <div class="t-try"><code>${esc(q.try)}</code><button class="btn t-type" title="Put this on the command line; you press Enter">Type it</button></div></details>`}
+      </section>
+      <ol class="t-list">${qs.map(x => `<li class="${isDone(x.id) ? 'ok' : x === q ? 'now' : ''}">${esc(x.title)}</li>`).join('')}</ol>`;
+  }
+
+  function render(flash = false) {
+    if (st.view === 'quest' && !quest()) st.view = st.track ? 'path' : 'map';
+    if (st.view === 'path' && !st.track) st.view = 'map';
+    const q = quest(), t = st.track && trackById(st.track);
+    const total = QUESTS.length;
+    let h = `<div class="t-head">
+      <div class="t-titles"><div class="t-kicker">Operator training</div>
+      <div class="t-ch">${st.view === 'map' ? 'Training map' : esc(t.title)}</div></div>
+      <span class="t-count" title="Quests done">${doneCount()}/${total}</span>
+      ${st.view !== 'map' ? '<button class="btn icon t-mapbtn" title="Back to the map" aria-label="Map"><svg class="i"><use href="#i-map"/></svg></button>' : ''}
+      <button class="btn icon t-fold" title="Show or hide" aria-label="Show or hide the panel"><svg class="i"><use href="#i-chev"/></svg></button>
+      <button class="btn icon t-close" title="Leave training (progress is kept)" aria-label="Leave training"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="t-bar"><i style="width:${(doneCount() / total * 100).toFixed(1)}%"></i></div>
+    <div class="t-body">`;
+    if (justDone) {
+      const d = justDone;
+      h += `<div class="t-done${flash ? ' flash' : ''}">
+        <div class="t-dhead"><b>✓ ${esc(d.q.title)}</b><span class="t-pts">${d.score} pts</span></div>
+        <div class="t-dmeta">${plural(d.cmds, 'command')} · ${clock(d.secs)}${d.best ? ` · ${d.best}` : ''}</div>
+        <p>${rich(d.q.learn)}</p></div>`;
+    }
+    h += st.view === 'map' ? mapView() : st.view === 'path' ? pathView() : questView(q);
+    const skippable = q && t.basic;
+    h += `<div class="t-foot">${skippable ? '<button class="t-link t-skip">Skip: I know this</button>' : '<span></span>'}
+      <button class="t-link t-restart">Start over</button></div></div>`;
+    panel.innerHTML = h;
+
+    const on = (sel, fn) => panel.querySelectorAll(sel).forEach(el => el.addEventListener('click', () => fn(el)));
+    on('.t-close', () => setOn(false));
+    on('.t-fold', () => panel.classList.toggle('folded'));
+    on('.t-mapbtn', toMap);
+    on('.t-type', () => { api.send(q.try); api.focus(); });
+    on('.t-skip', () => skip(q));
+    on('.t-skippath', () => skipPath(st.track));
+    on('[data-play]', (el) => play(el.dataset.play));
+    on('[data-start]', (el) => { const n = nextIn(el.dataset.start); if (n) play(n.id); });
+    on('[data-path]', (el) => {
+      const tr = trackById(el.dataset.path);
+      if (!trackOpen(tr)) {
+        api.toast(`Finish ${tr.requires.filter(r => !trackDone(r)).map(r => trackById(r).title).join(' and ')} first`);
+        return;
+      }
+      openPath(tr.id);
+    });
+    on('.t-restart', () => {
+      if (!confirm('Start the training over? All quests and scores are reset.')) return;
+      st = { on: true, results: {}, skipped: [], track: null, cur: null, view: 'map', code: newCode() };
+      justDone = null; fresh(); planted = false; save();
+      render(); check();
+    });
+  }
+
+  toggle.onclick = () => setOn(!st.on);
+  if (new URLSearchParams(location.search).get('mode') === 'training') st.on = true;
+  fresh();
+  setOn(st.on);
+
+  return {
+    // a new machine (boot, reboot or a loaded save): plant the story again
+    // and start reading its history from scratch
+    attach() { planted = false; prevHist = null; lines = []; },
+    poke() { if (st.on) { clearTimeout(this._t); this._t = setTimeout(check, 250); } },
+  };
+}

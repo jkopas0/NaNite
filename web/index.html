@@ -705,6 +705,7 @@ const campaign = createCampaign($('train'), $('btn-train'), {
   screen: screenSince,
   show: (on) => activate(on ? tm : machines.main),
   probe: (paths) => tm.probe(paths),
+  reset: () => tm.reboot(),
   plant: (files) => tm.plant(files),
   ctf: (config) => tm.worker?.postMessage({ type: 'ctf', config }),
   send: (s) => tm.send(s),

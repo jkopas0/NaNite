@@ -18,7 +18,7 @@
 // path it `requires` is finished, and the learner picks which open path to
 // take next. `row` and `col` place the path on the map (cols are 0..2).
 
-const KEY = 'nanite-training-v3';
+const KEY = 'nanite-training-v4';
 const PAGERS = ['less', 'more', 'most'];
 const EDITORS = ['vi', 'vim', 'nano', 'ed', 'emacs'];
 const STATION = '/var/lib/station';
@@ -125,7 +125,7 @@ const QUESTS = [
     hint: 'The command is `mkdir`, short for "make directory". Give it the new name.',
     learn: '`mkdir` made a new directory. Linux names are case-sensitive: `projects` and `Projects` are different.',
     // a replay finds the directory already there; asking for it again is all that is left to do
-    paths: ['~/projects'], check: (s) => s.files['~/projects']?.type === 'dir' && (s.created('~/projects') || (s.replay && s.ran('mkdir'))) },
+    paths: ['~/projects'], check: (s) => s.files['~/projects']?.type === 'dir' && s.created('~/projects') },
   { ch: 'make', id: 'cd-projects', title: 'Step inside',
     goal: 'Make your new `projects` directory your working directory.', try: 'cd projects',
     hint: 'You already know how to change directories.',
@@ -409,8 +409,33 @@ const QUESTS = [
     check: (s, mem, st) => s.changed('~/flag.txt') && (s.files['~/flag.txt']?.text || '').includes(finaleCase(st.code).flag),
     nudge: (s) => s.files['~/flag.txt']?.text?.trim() ? '`flag.txt` does not hold the whole flag yet. It starts `FLAG{` and ends with `}`, with both halves in between.' : '' },
 ];
-// --- the story's files -----------------------------------------------------
-function storyFiles(code) {
+// --- the story's files, per path -----------------------------------------------
+// Each run of a path starts on a freshly booted machine, and gets only the
+// files its own story needs: nothing from another path is lying around.
+function adaNotes() {
+  return [
+    { path: '~/welcome.txt', owner: 'user', text:
+`Welcome aboard, operator.
+
+I'm Ada. I ran this machine before you. Before I left, I hid the
+station's access code somewhere on this system. Find it, and the
+machine is yours.
+
+My next note is hidden. Good operators look at everything,
+including files whose names start with a dot.
+` },
+    { path: '~/.ada_note', owner: 'user', text:
+`You found a hidden file. Nice.
+
+The access code is in one of the logs under ${STATION}.
+There are a lot of them. Don't read them one by one:
+learn to search.
+
+-- Ada
+` },
+  ];
+}
+function stationLogs(code) {
   const pick = (arr, i) => arr[i % arr.length];
   const events = ['reactor nominal', 'dock 2 sealed', 'coffee machine offline', 'antenna realigned', 'night shift handover',
     'backup completed', 'cargo scan: 14 crates', 'solar array at 97%', 'airlock cycle ok', 'telemetry uplink ok',
@@ -426,28 +451,18 @@ function storyFiles(code) {
     files.push({ path: `${STATION}/logs/day-${String(d).padStart(2, '0')}.log`, text: lines.join('\n') + '\n', owner: 'root' });
   }
   files.push({ path: `${STATION}/README`, owner: 'root', text: 'Station logs, one file per day. -- Ada\n' });
-  files.push({ path: '~/welcome.txt', owner: 'user', keep: true, text:
-`Welcome aboard, operator.
-
-I'm Ada. I ran this machine before you. Before I left, I hid the
-station's access code somewhere on this system. Find it, and the
-machine is yours.
-
-My next note is hidden. Good operators look at everything,
-including files whose names start with a dot.
-` });
-  files.push({ path: '~/.ada_note', owner: 'user', keep: true, text:
-`You found a hidden file. Nice.
-
-The access code is in one of the logs under ${STATION}.
-There are a lot of them. Don't read them one by one:
-learn to search.
-
--- Ada
-` });
-  return [...files, ...finaleFiles(code)];
+  return files;
 }
-
+// what a path's run starts with: { files, console } (console: the finale's UDP service)
+function pathSetup(id, code) {
+  switch (id) {
+    case 'hello': return { files: adaNotes() };
+    case 'run': return { files: [{ path: '~/projects', owner: 'user', dir: true, mode: 0o755 }] };
+    case 'vault': return { files: stationLogs(code) };
+    case 'ctf': return { files: finaleFiles(code), console: finaleConsole(code) };
+    default: return { files: [] };
+  }
+}
 // --- the finale: a break-in to investigate ---------------------------------------
 // Everything is derived from the run's code, so a reboot plants the same case.
 function rng(seed) {                       // mulberry32, seeded from a string
@@ -581,13 +596,18 @@ const newCode = () => 'NX-' + Array.from(crypto.getRandomValues(new Uint8Array(3
 
 
 // --- scoring -------------------------------------------------------------------
-// A completed quest scores up to 100: 50 for commands (each command line
-// beyond the quest's par costs 12) and 50 for time (full marks within par
-// time, falling to nothing at four times par). Skipped quests score nothing.
-const parOf = (q) => ({ cmds: q.par || 1, secs: q.parTime || (trackById(q.ch).basic ? 30 : 45) });
-function scoreOf(q, cmds, secs) {
-  const par = parOf(q);
-  const c = Math.max(0, 50 - 12 * Math.max(0, cmds - par.cmds));
+// A path is scored once, when a run of it is finished, against the sum of
+// its quests' pars: up to 50 points for commands (falling to nothing at three
+// times par) and up to 50 for time (full within par, nothing at four times
+// par). Skipped paths score nothing.
+const parOfQuest = (q) => ({ cmds: q.par || 1, secs: q.parTime || (trackById(q.ch).basic ? 30 : 45) });
+const parOfPath = (id) => questsOf(id).reduce((p, q) => {
+  const x = parOfQuest(q);
+  return { cmds: p.cmds + x.cmds, secs: p.secs + x.secs };
+}, { cmds: 0, secs: 0 });
+function scoreOf(id, cmds, secs) {
+  const par = parOfPath(id);
+  const c = Math.max(0, Math.round(50 * (1 - Math.max(0, cmds - par.cmds) / (2 * par.cmds))));
   const t = secs <= par.secs ? 50 : Math.max(0, Math.round(50 * (1 - (secs - par.secs) / (3 * par.secs))));
   return c + t;
 }
@@ -600,41 +620,41 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const usage = (cmds, secs) => `<span class="t-use" title="Commands typed and time taken">${plural(cmds, 'command')} · ${clock(secs)}</span>`;
 
 // --- the panel ---------------------------------------------------------------
-// api: { show(on), probe(paths) -> Promise, plant(files), send(text), focus(), toast(text, kind) }
-// The quests run on their own machine; show(on) puts it (or the main one) on screen.
+// api: { show(on), reset(), probe(paths) -> Promise, plant(files), ctf(config),
+//        mark(), screen(), send(text), focus(), toast(text, kind) }
+// The quests run on their own machine; show(on) puts it (or the main one) on
+// screen and reset() reboots it, which every run of a path starts with.
 const trackById = (id) => CHAPTERS.find(t => t.id === id);
-const questById = (id) => QUESTS.find(q => q.id === id);
 const questsOf = (id) => QUESTS.filter(q => q.ch === id);
 const MAP_X = [17, 50, 83], MAP_TOP = 38, MAP_ROW = 104, NODE_R = 23;
 
 export function createCampaign(panel, toggle, api) {
   let st = load();
-  // the attempt in progress: what was typed and how long it has taken
-  let lines = [], mem = {}, secs = 0, lastTick = 0;
-  let prevHist = null, planted = false, busy = false, justDone = null, timer = null, nudge = '';
+  // The path being played: { path, code, idx, cmds, secs, state }. state goes
+  // 'resetting' (machine rebooting) -> 'booting' (waiting for the login) ->
+  // 'playing'. code is new for every run, so replays are new puzzles.
+  let run = null;
+  // the quest in progress: what was typed since it began, and its scratch space
+  let lines = [], mem = {}, nudge = '';
+  let prevHist = null, busy = false, justDone = null, finished = null, timer = null, lastTick = 0, expectReset = false;
 
   function load() {
     try {
       const s = JSON.parse(localStorage.getItem(KEY));
-      if (s && s.results && Array.isArray(s.skipped) && s.code) return s;
+      if (s && s.paths && Array.isArray(s.skipped)) return { ...s, view: s.view === 'quest' ? 'path' : s.view };
     } catch {}
-    return { on: false, results: {}, skipped: [], track: null, cur: null, view: 'map', code: newCode() };
+    return { on: false, paths: {}, skipped: [], track: null, view: 'map' };
   }
   const save = () => localStorage.setItem(KEY, JSON.stringify(st));
-  const isDone = (id) => !!st.results[id] || st.skipped.includes(id);
-  const doneCount = () => QUESTS.filter(q => isDone(q.id)).length;
-  const trackDone = (id) => questsOf(id).every(q => isDone(q.id));
-  const trackOpen = (t) => t.requires.every(trackDone);
-  const nextIn = (id) => questsOf(id).find(q => !isDone(q.id)) || null;
-  const totalScore = (qs = QUESTS) => qs.reduce((n, q) => n + (st.results[q.id]?.score || 0), 0);
-  // commands and time behind the best results, summed
-  const totalUse = (qs = QUESTS) => {
-    const rs = qs.map(q => st.results[q.id]).filter(Boolean);
-    return usage(rs.reduce((n, r) => n + r.cmds, 0), rs.reduce((n, r) => n + r.secs, 0));
-  };
-  const quest = () => st.view === 'quest' && st.cur ? questById(st.cur) : null;
-  // a new attempt: nothing typed, nothing shown, the clock at zero
-  const fresh = () => { lines = []; mem = {}; nudge = ''; secs = 0; lastTick = performance.now(); api.mark(); };
+  const pathDone = (id) => !!st.paths[id] || st.skipped.includes(id);
+  const trackOpen = (t) => t.requires.every(pathDone);
+  const doneCount = () => CHAPTERS.filter(t => pathDone(t.id)).length;
+  const results = () => Object.values(st.paths);
+  const totalScore = () => results().reduce((n, r) => n + r.score, 0);
+  const totalUse = () => usage(results().reduce((n, r) => n + r.cmds, 0), results().reduce((n, r) => n + r.secs, 0));
+  const quest = () => run?.state === 'playing' ? questsOf(run.path)[run.idx] : null;
+  // a new quest: nothing typed, nothing on screen yet
+  const fresh = () => { lines = []; mem = {}; nudge = ''; api.mark(); };
 
   function setOn(on) {
     st.on = on; save();
@@ -647,93 +667,101 @@ export function createCampaign(panel, toggle, api) {
     if (on) { timer = setInterval(tick, 1000); render(); check(); }
   }
 
-  // time counts only while the quest is on screen and the tab is visible
+  // time counts only while a quest is on screen and the tab is visible
   function tick() {
     const now = performance.now();
-    if (quest() && document.visibilityState === 'visible') secs += Math.min(now - lastTick, 3000) / 1000;
+    if (quest() && st.view === 'quest' && document.visibilityState === 'visible') run.secs += Math.min(now - lastTick, 3000) / 1000;
     lastTick = now;
     const live = panel.querySelector('.t-live-time');
-    if (live) live.textContent = clock(secs);
+    if (live && run) live.textContent = clock(run.secs);
     if (Math.floor(now / 1500) !== Math.floor((now - 1000) / 1500)) check();
   }
 
-  function play(id) {
-    const q = questById(id);
-    if (!q || !trackOpen(trackById(q.ch))) return;
-    st.track = q.ch; st.cur = id; st.view = 'quest'; justDone = null; fresh(); save();
-    render(); api.focus();
-    check();                                  // note how things stand before the learner starts
+  // --- runs ----------------------------------------------------------------------
+  function startRun(id) {
+    const t = trackById(id);
+    if (!t || !trackOpen(t)) return;
+    run = { path: id, code: newCode(), idx: 0, cmds: 0, secs: 0, state: 'resetting' };
+    st.track = id; st.view = 'quest'; justDone = null; finished = null; save();
+    expectReset = true;
+    api.reset();
+    render();
   }
-  function openPath(id) { st.track = id; st.view = 'path'; justDone = null; save(); render(); }
-  function toMap() { st.view = 'map'; save(); render(); }
-
-  // where to go once a quest is finished or skipped
-  function afterQuest(q, replay) {
-    const next = nextIn(q.ch);
-    if (replay) { st.view = 'path'; st.cur = null; }
-    else if (next) { st.cur = next.id; st.view = 'quest'; }
-    else {
-      st.cur = null; st.view = 'map';
-      const all = CHAPTERS.every(t => trackDone(t.id));
-      const opened = CHAPTERS.filter(t => t.requires.includes(q.ch) && trackOpen(t) && !trackDone(t.id));
-      api.toast(all ? 'Training complete. The machine is yours.'
-        : `Path complete: ${trackById(q.ch).title}` + (opened.length ? ` · ${plural(opened.length, 'new path')} open` : ''));
-    }
-    fresh(); save();
+  function stopRun(note) {
+    run = null; justDone = null;
+    if (st.view === 'quest') st.view = st.track ? 'path' : 'map';
+    if (note) api.toast(note);
+    save(); render();
   }
-
-  // s: the probe that showed the quest done; it is also where the next quest starts from
-  function complete(q, s) {
-    const cmds = lines.length, took = Math.round(secs), score = scoreOf(q, cmds, took);
-    const prev = st.results[q.id];
-    const replay = isDone(q.id);
-    st.results[q.id] = !prev || score > prev.score ? { score, cmds, secs: took, plays: (prev?.plays || 0) + 1 } : { ...prev, plays: prev.plays + 1 };
-    st.skipped = st.skipped.filter(id => id !== q.id);
-    justDone = { q, score, cmds, secs: took, best: prev && score > prev.score ? 'new best' : prev ? `best ${prev.score}` : '' };
-    api.toast(`${q.title}: ${score} points${justDone.best ? ` (${justDone.best})` : ''}`);
-    afterQuest(q, replay);
-    if (s) mem.base = { cwd: s.cwd, files: s.files };
+  // the fresh machine is up and logged in: give it this path's story, start the clock
+  function begin(s) {
+    const setup = pathSetup(run.path, run.code);
+    api.plant(setup.files);
+    if (setup.console) api.ctf(setup.console);
+    run.state = 'playing';
+    prevHist = s.history;
+    fresh();
+    lastTick = performance.now();
+    render();
   }
-
-  function skip(q) {
-    if (!trackById(q.ch).basic) return;
-    if (!st.results[q.id] && !st.skipped.includes(q.id)) st.skipped.push(q.id);
-    justDone = null;
-    afterQuest(q, false);
-    render(); api.focus();
+  // s: the probe that showed the quest done; it is also where the next one starts from
+  function questDone(q, s) {
+    run.cmds += lines.length;
+    justDone = q;
+    run.idx++;
+    if (run.idx >= questsOf(run.path).length) { finishRun(); return; }
+    fresh();
+    mem.base = { cwd: s.cwd, files: s.files };
+    api.toast(`Quest complete: ${q.title}`);
+  }
+  function finishRun() {
+    const id = run.path, t = trackById(id);
+    const cmds = run.cmds, secs = Math.round(run.secs), score = scoreOf(id, cmds, secs);
+    const prev = st.paths[id];
+    st.paths[id] = !prev || score > prev.score ? { score, cmds, secs, plays: (prev?.plays || 0) + 1 } : { ...prev, plays: prev.plays + 1 };
+    st.skipped = st.skipped.filter(x => x !== id);
+    finished = { id, score, cmds, secs, best: prev ? (score > prev.score ? 'new best' : `best ${prev.score}`) : '' };
+    run = null;
+    st.view = prev ? 'path' : 'map';
+    const opened = CHAPTERS.filter(x => x.requires.includes(id) && trackOpen(x) && !pathDone(x.id));
+    api.toast(!prev && CHAPTERS.every(x => pathDone(x.id)) ? 'Training complete. The machine is yours.'
+      : `${t.title}: ${score} points` + (opened.length ? ` · ${plural(opened.length, 'new path')} open` : ''));
+    save();
   }
   function skipPath(id) {
-    if (!trackById(id).basic) return;
-    for (const q of questsOf(id)) if (!isDone(q.id)) st.skipped.push(q.id);
-    afterQuest(questsOf(id).at(-1), false);
-    render();
+    const t = trackById(id);
+    if (!t.basic || !trackOpen(t) || pathDone(id)) return;
+    st.skipped.push(id);
+    if (run?.path === id) run = null;
+    justDone = null; finished = null; st.view = 'map'; save(); render();
   }
 
   async function check() {
-    if (!st.on || busy) return;
+    if (!st.on || busy || !run) return;
     busy = true;
     try {
       const q0 = quest();
       // also look at the next quest's files, to know where it starts from
-      const after = q0 && questsOf(q0.ch)[questsOf(q0.ch).indexOf(q0) + 1];
+      const after = q0 && questsOf(run.path)[run.idx + 1];
       const s = await api.probe([...new Set([...(q0?.paths || []), ...(after?.paths || [])])]);
-      if (!s?.ready) return;
-      if (!planted) { api.plant(storyFiles(st.code)); api.ctf(finaleConsole(st.code)); planted = true; }
-      if (prevHist === null) { prevHist = s.history; return; }   // earlier commands do not count
-      const typed = newLines(prevHist, s.history);
+      if (!run || !s?.ready) return;
+      if (run.state === 'booting') { begin(s); return; }
+      if (run.state !== 'playing') return;
+      const typed = newLines(prevHist ?? s.history, s.history);
       prevHist = s.history;
       const q = quest();
-      if (!q || q !== q0) return;             // on the map, or the quest changed while we looked
+      if (!q || q !== q0) return;             // the run moved on while we looked
       lines.push(...typed);
       mem.base ??= { cwd: s.cwd, files: s.files };          // how things stood when the quest began
-      if (!q.check(view(s), mem, st)) {
-        const n = q.nudge?.(view(s)) || '';
+      const v = view(s);
+      if (!q.check(v, mem, run)) {
+        const n = q.nudge?.(v) || '';
         if (n !== nudge) { nudge = n; render(); }
         const live = panel.querySelector('.t-live-cmds');
-        if (live) live.textContent = plural(lines.length, 'command');
+        if (live) live.textContent = plural(run.cmds + lines.length, 'command');
         return;
       }
-      complete(q, s); render(true);
+      questDone(q, s); render(true);
     } finally { busy = false; }
   }
 
@@ -753,11 +781,11 @@ export function createCampaign(panel, toggle, api) {
     const out = blocks.flat();
     const f0 = mem.base.files;
     const has = (ls, m) => ls.some(l => typeof m === 'string' ? l.includes(m) : m.test(l));
-    return { ...s, lines, out, cwd0: mem.base.cwd, f0, replay: isDone(st.cur),
+    return { ...s, lines, out, cwd0: mem.base.cwd, f0,
       // one command's output shows all of `yes` and none of `no`
       block: (yes, no = []) => blocks.some(b => yes.every(m => has(b, m)) && !no.some(m => has(b, m))),
       ran: (name, re) => cmds.some(c => (c.name === name || c.name.endsWith('/' + name)) && (!re || re.test(c.args))),
-      saw: (m) => out.some(l => typeof m === 'string' ? l.includes(m) : m.test(l)),
+      saw: (m) => has(out, m),
       line: (text) => !!text && out.some(l => l.trim() === text),
       // read: most of the file's lines appeared on screen, whatever printed them
       shown: (p, part = 0.6) => {
@@ -780,19 +808,23 @@ export function createCampaign(panel, toggle, api) {
     let edges = '';
     for (const t of CHAPTERS) for (const r of t.requires) {
       const a = pos(trackById(r)), b = pos(t), ym = (a.y + b.y) / 2;
-      const cls = trackDone(t.id) ? 'done' : trackDone(r) ? 'open' : '';
+      const cls = pathDone(t.id) ? 'done' : pathDone(r) ? 'open' : '';
       // start below the label (two lines for long titles), end above the circle
       const below = NODE_R + (trackById(r).title.length > 14 ? 40 : 26);
       edges += `<path class="${cls}" d="M${a.x} ${a.y + below} C${a.x} ${ym + 13} ${b.x} ${ym} ${b.x} ${b.y - NODE_R - 4}" vector-effect="non-scaling-stroke"/>`;
     }
     const nodes = CHAPTERS.map((t) => {
-      const qs = questsOf(t.id), n = qs.filter(q => isDone(q.id)).length;
-      const state = trackDone(t.id) ? 'done' : st.track === t.id && st.view !== 'map' ? 'active' : trackOpen(t) ? 'open' : 'locked';
-      const need = t.requires.filter(r => !trackDone(r)).map(r => trackById(r).title).join(' and ');
-      const tip = state === 'locked' ? `Locked: finish ${need} first` : state === 'done' ? `Completed · ${totalScore(qs)} points · replay any quest` : t.blurb;
+      const n = questsOf(t.id).length;
+      const state = run?.path === t.id ? 'active' : pathDone(t.id) ? 'done' : trackOpen(t) ? 'open' : 'locked';
+      const p = state === 'active' ? run.idx / n : pathDone(t.id) ? 1 : 0;
+      const need = t.requires.filter(r => !pathDone(r)).map(r => trackById(r).title).join(' and ');
+      const r = st.paths[t.id];
+      const tip = state === 'locked' ? `Locked: finish ${need} first`
+        : state === 'active' ? `Playing: quest ${run.idx + 1} of ${n}`
+        : r ? `Best: ${r.score} points · replay it` : st.skipped.includes(t.id) ? 'Skipped · play it any time' : t.blurb;
       const { x, y } = pos(t);
-      const badge = state === 'done' ? '<i class="t-badge">✓</i>' : state === 'locked' ? '<i class="t-badge"><svg class="i"><use href="#i-lock"/></svg></i>' : '';
-      return `<button class="t-node ${state}" data-path="${t.id}" style="left:${x}%;top:${y}px;--p:${n / qs.length}"
+      const badge = pathDone(t.id) ? '<i class="t-badge">✓</i>' : state === 'locked' ? '<i class="t-badge"><svg class="i"><use href="#i-lock"/></svg></i>' : '';
+      return `<button class="t-node ${state}" data-path="${t.id}" style="left:${x}%;top:${y}px;--p:${p}"
         title="${esc(tip)}" aria-label="${esc(t.title)}: ${esc(tip)}"${state === 'locked' ? ' aria-disabled="true"' : ''}>
         <span class="t-ring"><svg class="i"><use href="#i-t-${t.icon}"/></svg>${badge}</span>
         <span class="t-nlabel">${esc(t.title)}</span></button>`;
@@ -802,141 +834,155 @@ export function createCampaign(panel, toggle, api) {
   }
 
   function mapView() {
-    const all = CHAPTERS.every(t => trackDone(t.id));
-    const open = CHAPTERS.filter(t => trackOpen(t) && !trackDone(t.id));
+    const all = CHAPTERS.every(t => pathDone(t.id));
+    const open = CHAPTERS.filter(t => trackOpen(t) && !pathDone(t.id) && run?.path !== t.id);
     let h = '';
     if (all) {
       h += `<section class="t-quest t-final"><h2>You did it.</h2>
         <p class="t-story">Every path is done, and the flag is captured. You can move around, read, create and delete files,
         search inside and for files, connect commands with pipes, check the network, edit text in vi, stop programs,
         act as root, write a script, and put all of it together to investigate a break-in.</p>
-        <p class="t-story">Chase a better score: open any finished path on the map to replay its quests.</p></section>`;
+        <p class="t-story">Chase a better score: open any path on the map and replay it. Every run is a new puzzle.</p></section>`;
     } else if (!doneCount()) {
-      h += `<p class="t-intro">Each path on this map teaches a handful of commands. Start at the top; where the road forks, choose the path you like.
-        Some paths open only when two others are done. Already know the basics? Open a path and skip it.</p>`;
+      h += `<p class="t-intro">Each path on this map teaches a handful of commands and is played in one go, on a freshly started machine.
+        Start at the top; where the road forks, choose the path you like. Some paths open only when others are done.
+        Already know the basics? Open a basic path and skip it.</p>`;
     } else {
-      h += `<p class="t-intro">${open.length > 1 ? 'The road forks. Choose your next path.' : 'Your next path is open.'}
-        Click a finished path to replay its quests.</p>`;
+      h += `<p class="t-intro">${open.length > 1 ? 'The road forks. Choose your next path.' : open.length ? 'Your next path is open.' : ''}
+        Open any finished path to replay it.</p>`;
     }
-    if (doneCount()) h += `<div class="t-score"><b>${totalScore()}</b> points · ${totalUse()}</div>`;
+    if (results().length) h += `<div class="t-score"><b>${totalScore()}</b> points · ${totalUse()}</div>`;
     h += mapHtml();
-    if (open.length) {
-      h += '<div class="t-choices">' + open.map((t) => {
-        const qs = questsOf(t.id), n = qs.filter(q => isDone(q.id)).length;
-        return `<button class="t-choice" data-start="${t.id}">
+    const choices = [...(run ? [trackById(run.path)] : []), ...open];
+    if (choices.length) {
+      h += '<div class="t-choices">' + choices.map((t) => {
+        const going = run?.path === t.id;
+        return `<button class="t-choice" ${going ? 'data-resume="1"' : `data-start="${t.id}"`}>
           <span class="t-cicon"><svg class="i"><use href="#i-t-${t.icon}"/></svg></span>
-          <span class="t-ctext"><b>${esc(t.title)}</b><span>${esc(t.blurb)}</span></span>
-          <span class="t-cmeta">${n ? `${n}/${qs.length}` : plural(qs.length, 'quest')}</span></button>`;
+          <span class="t-ctext"><b>${esc(t.title)}</b><span>${going ? 'In progress: back to the quest.' : esc(t.blurb)}</span></span>
+          <span class="t-cmeta">${going ? `${run.idx}/${questsOf(t.id).length}` : plural(questsOf(t.id).length, 'quest')}</span></button>`;
       }).join('') + '</div>';
     }
     return h;
   }
 
   function pathView() {
-    const t = trackById(st.track), qs = questsOf(t.id), next = nextIn(t.id);
-    let h = `<section class="t-path">
-      <div class="t-step">${t.basic ? 'Basics · skippable' : 'Path'} · ${qs.filter(q => isDone(q.id)).length} of ${qs.length} done</div>
+    const t = trackById(st.track), qs = questsOf(t.id), r = st.paths[t.id], par = parOfPath(t.id);
+    const going = run?.path === t.id, skipped = st.skipped.includes(t.id);
+    const best = r ? `<div class="t-score">Best: <b>${r.score}</b> points · ${usage(r.cmds, r.secs)} · played ${r.plays}×</div>`
+      : skipped ? '<div class="t-score">Skipped. Play it any time; it scores once you finish it.</div>' : '';
+    return `<section class="t-path">
+      <div class="t-step">${t.basic ? 'Basics' : 'Path'} · ${plural(qs.length, 'quest')} · par ${plural(par.cmds, 'command')} in ${clock(par.secs)}</div>
       <h2>${esc(t.title)}</h2><p class="t-story">${esc(t.blurb)}</p>
-      <div class="t-score"><b>${totalScore(qs)}</b> points · ${totalUse(qs)}</div>
+      ${best}
+      <p class="t-intro">A run starts the training machine afresh, with only this path's story on it, and is scored when its last quest is done.</p>
       <div class="t-actions">
-        ${next ? `<button class="btn primary" data-play="${next.id}">${qs.some(q => isDone(q.id)) ? 'Continue' : 'Start'}</button>` : ''}
-        ${next && t.basic ? '<button class="btn t-skippath">I know these: skip the path</button>' : ''}
+        ${going ? '<button class="btn primary" data-resume="1">Back to the quest</button>'
+          : trackOpen(t) ? `<button class="btn primary" data-start="${t.id}">${r || skipped ? 'Replay' : 'Start'}</button>` : ''}
+        ${t.basic && !pathDone(t.id) && trackOpen(t) ? '<button class="btn t-skippath">I know these: skip the path</button>' : ''}
       </div></section>
-      <ol class="t-qlist">${qs.map((q) => {
-        const r = st.results[q.id], sk = st.skipped.includes(q.id);
-        const state = r ? 'ok' : sk ? 'skip' : q === next ? 'now' : '';
-        const meta = r ? `${usage(r.cmds, r.secs)}<b>${r.score}</b>` : sk ? '<span>skipped</span>' : '';
-        const btn = r || sk ? `<button class="btn t-mini" data-play="${q.id}" title="Play this quest again">Replay</button>`
-          : q === next ? `<button class="btn t-mini" data-play="${q.id}">Play</button>` : '';
-        return `<li class="${state}"><span class="t-qt">${esc(q.title)}</span><span class="t-qm">${meta}</span>${btn}</li>`;
+      <ol class="t-qlist">${qs.map((q, i) => {
+        const state = going ? (i < run.idx ? 'ok' : i === run.idx ? 'now' : '') : '';
+        return `<li class="${state}"><span class="t-qt">${esc(q.title)}</span></li>`;
       }).join('')}</ol>`;
-    return h;
   }
 
-  function questView(q) {
-    const t = trackById(q.ch), qs = questsOf(q.ch), r = st.results[q.id];
-    const par = parOf(q);
+  function questView() {
+    const t = trackById(run.path), qs = questsOf(run.path), par = parOfPath(run.path);
+    if (run.state !== 'playing') {
+      return `<section class="t-quest"><div class="t-step">${esc(t.title)}</div><h2>Preparing a fresh machine</h2>
+        <p class="t-story">The training machine is restarting, so this run begins on a clean system with only this path's story on it.
+        The first quest appears once it has logged in.</p></section>`;
+    }
+    const q = qs[run.idx];
     return `<section class="t-quest">
-        <div class="t-step">Quest ${qs.indexOf(q) + 1} of ${qs.length}${isDone(q.id) ? ` · replay${r ? ` · best ${r.score}` : ''}` : ''}</div>
+        <div class="t-step">Quest ${run.idx + 1} of ${qs.length}</div>
         <h2>${esc(q.title)}</h2>
         ${q.story ? `<p class="t-story">${rich(q.story)}</p>` : ''}
         <div class="t-goal"><span>Goal</span>${rich(q.goal)}</div>
         ${nudge ? `<p class="t-nudge">${rich(nudge)}</p>` : ''}
         ${t.basic ? `<div class="t-try"><code>${esc(q.try)}</code><button class="btn t-type" title="Put this on the command line; you press Enter">Type it</button></div>` : ''}
-        <div class="t-live" title="Par: ${plural(par.cmds, 'command')} in ${clock(par.secs)}">
-          <span><svg class="i"><use href="#i-t-prompt"/></svg><span class="t-live-cmds">${plural(lines.length, 'command')}</span></span>
-          <span><svg class="i"><use href="#i-clock"/></svg><span class="t-live-time">${clock(secs)}</span></span>
-          <span class="t-par">par ${par.cmds} · ${clock(par.secs)}</span>
+        <div class="t-live" title="This run so far, against the path's par">
+          <span><svg class="i"><use href="#i-t-prompt"/></svg><span class="t-live-cmds">${plural(run.cmds + lines.length, 'command')}</span></span>
+          <span><svg class="i"><use href="#i-clock"/></svg><span class="t-live-time">${clock(run.secs)}</span></span>
+          <span class="t-par">path par ${par.cmds} · ${clock(par.secs)}</span>
         </div>
         <details class="t-hint"><summary>Hint</summary><p>${rich(q.hint)}</p></details>
         ${t.basic ? '' : `<details class="t-hint t-answer"><summary>Show the answer</summary>
           <div class="t-try"><code>${esc(q.try)}</code><button class="btn t-type" title="Put this on the command line; you press Enter">Type it</button></div></details>`}
       </section>
-      <ol class="t-list">${qs.map(x => `<li class="${isDone(x.id) ? 'ok' : x === q ? 'now' : ''}">${esc(x.title)}</li>`).join('')}</ol>`;
+      <ol class="t-list">${qs.map((x, i) => `<li class="${i < run.idx ? 'ok' : i === run.idx ? 'now' : ''}">${esc(x.title)}</li>`).join('')}</ol>`;
   }
 
   function render(flash = false) {
-    if (st.view === 'quest' && !quest()) st.view = st.track ? 'path' : 'map';
+    if (st.view === 'quest' && !run) st.view = st.track ? 'path' : 'map';
     if (st.view === 'path' && !st.track) st.view = 'map';
-    const q = quest(), t = st.track && trackById(st.track);
-    const total = QUESTS.length;
+    const t = st.track && trackById(st.track);
+    const total = CHAPTERS.length;
     let h = `<div class="t-head">
       <div class="t-titles"><div class="t-kicker">Operator training</div>
       <div class="t-ch">${st.view === 'map' ? 'Training map' : esc(t.title)}</div></div>
-      <span class="t-count" title="Quests done">${doneCount()}/${total}</span>
+      <span class="t-count" title="Paths done">${doneCount()}/${total}</span>
       ${st.view !== 'map' ? '<button class="btn icon t-mapbtn" title="Back to the map" aria-label="Map"><svg class="i"><use href="#i-map"/></svg></button>' : ''}
       <button class="btn icon t-fold" title="Show or hide" aria-label="Show or hide the panel"><svg class="i"><use href="#i-chev"/></svg></button>
       <button class="btn icon t-close" title="Leave training (progress is kept)" aria-label="Leave training"><svg class="i"><use href="#i-x"/></svg></button>
     </div>
     <div class="t-bar"><i style="width:${(doneCount() / total * 100).toFixed(1)}%"></i></div>
     <div class="t-body">`;
-    if (justDone) {
-      const d = justDone;
+    if (finished && st.view !== 'quest') {
+      const f = finished;
       h += `<div class="t-done${flash ? ' flash' : ''}">
-        <div class="t-dhead"><b>✓ ${esc(d.q.title)}</b><span class="t-pts">${d.score} pts</span></div>
-        <div class="t-dmeta">${plural(d.cmds, 'command')} · ${clock(d.secs)}${d.best ? ` · ${d.best}` : ''}</div>
-        <p>${rich(d.q.learn)}</p></div>`;
+        <div class="t-dhead"><b>✓ ${esc(trackById(f.id).title)}</b><span class="t-pts">${f.score} pts</span></div>
+        <div class="t-dmeta">${plural(f.cmds, 'command')} · ${clock(f.secs)}${f.best ? ` · ${f.best}` : ''}</div>
+        ${justDone ? `<p>${rich(justDone.learn)}</p>` : ''}</div>`;
+    } else if (justDone && st.view === 'quest') {
+      h += `<div class="t-done${flash ? ' flash' : ''}"><div class="t-dhead"><b>✓ ${esc(justDone.title)}</b></div><p>${rich(justDone.learn)}</p></div>`;
     }
-    h += st.view === 'map' ? mapView() : st.view === 'path' ? pathView() : questView(q);
-    const skippable = q && t.basic;
-    h += `<div class="t-foot">${skippable ? '<button class="t-link t-skip">Skip: I know this</button>' : '<span></span>'}
+    h += st.view === 'map' ? mapView() : st.view === 'path' ? pathView() : questView();
+    h += `<div class="t-foot">${st.view === 'quest' ? '<button class="t-link t-restartrun">Restart this path</button>' : '<span></span>'}
       <button class="t-link t-restart">Start over</button></div></div>`;
     panel.innerHTML = h;
 
     const on = (sel, fn) => panel.querySelectorAll(sel).forEach(el => el.addEventListener('click', () => fn(el)));
+    const q = quest();
     on('.t-close', () => setOn(false));
     on('.t-fold', () => panel.classList.toggle('folded'));
-    on('.t-mapbtn', toMap);
+    on('.t-mapbtn', () => { st.view = 'map'; save(); render(); });
     on('.t-type', () => { api.send(q.try); api.focus(); });
-    on('.t-skip', () => skip(q));
     on('.t-skippath', () => skipPath(st.track));
-    on('[data-play]', (el) => play(el.dataset.play));
-    on('[data-start]', (el) => { const n = nextIn(el.dataset.start); if (n) play(n.id); });
+    on('[data-start]', (el) => startRun(el.dataset.start));
+    on('[data-resume]', () => { st.track = run.path; st.view = 'quest'; save(); render(); api.focus(); });
+    on('.t-restartrun', () => { if (confirm('Restart this path? The machine starts afresh and the run begins again.')) startRun(run.path); });
     on('[data-path]', (el) => {
       const tr = trackById(el.dataset.path);
-      if (!trackOpen(tr)) {
-        api.toast(`Finish ${tr.requires.filter(r => !trackDone(r)).map(r => trackById(r).title).join(' and ')} first`);
+      if (!trackOpen(tr) && run?.path !== tr.id) {
+        api.toast(`Finish ${tr.requires.filter(r => !pathDone(r)).map(r => trackById(r).title).join(' and ')} first`);
         return;
       }
-      openPath(tr.id);
+      st.track = tr.id; st.view = 'path'; finished = null; save(); render();
     });
     on('.t-restart', () => {
-      if (!confirm('Start the training over? All quests and scores are reset.')) return;
-      st = { on: true, results: {}, skipped: [], track: null, cur: null, view: 'map', code: newCode() };
-      justDone = null; fresh(); planted = false; save();
-      render(); check();
+      if (!confirm('Start the training over? All paths and scores are reset.')) return;
+      st = { on: true, paths: {}, skipped: [], track: null, view: 'map' };
+      run = null; justDone = null; finished = null; save();
+      render();
     });
   }
 
   toggle.onclick = () => setOn(!st.on);
   if (new URLSearchParams(location.search).get('mode') === 'training') st.on = true;
-  fresh();
   setOn(st.on);
 
   return {
-    // a new machine (boot, reboot or a loaded save): plant the story again
-    // and start reading its history from scratch
-    attach() { planted = false; prevHist = null; lines = []; },
-    poke() { if (st.on) { clearTimeout(this._t); this._t = setTimeout(check, 250); } },
+    // The training machine started (a boot, a reboot or a loaded save). When a
+    // run asked for it, wait for its login; otherwise a run in progress no
+    // longer matches the machine, and stops.
+    attach() {
+      prevHist = null;
+      if (expectReset && run) { expectReset = false; run.state = 'booting'; return; }
+      expectReset = false;
+      if (run) stopRun('The training machine was restarted, so this run stopped. Start the path again.');
+    },
+    poke() { if (st.on && run) { clearTimeout(this._t); this._t = setTimeout(check, 250); } },
   };
 }

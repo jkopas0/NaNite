@@ -1,5 +1,5 @@
 // Kernel assembly and boot.
-import { Kernel } from './kernel.js';
+import { Kernel, moduleSource } from './kernel.js';
 import { installFs } from './sys_fs.js';
 import { installProc } from './sys_proc.js';
 import { installProcfs } from './procfs.js';
@@ -55,15 +55,23 @@ export function createKernel(opts) {
     let o = 0;
     for (const b of outQueue) { all.set(b, o); o += b.length; }
     outQueue = [];
+    // keep the last 64 KiB of console output: a restored snapshot replays
+    // it to redraw the screen
+    k.screenTail.push(all.slice());               // a copy: hosts may transfer `all`
+    k.screenTailBytes += all.length;
+    while (k.screenTail.length > 1 && k.screenTailBytes - k.screenTail[0].length >= 65536) k.screenTailBytes -= k.screenTail.shift().length;
     opts.write(all);
   };
+  k.screenTail = [];
+  k.screenTailBytes = 0;
+  k.vtOut = (n, b) => { if (n === k.activeVt) out(b); };
   k.vts = new Map();
   k.activeVt = 1;
   k.getVt = (n) => {
     if (n < 1 || n > 63) return null;
     let t = k.vts.get(n);
     if (!t) {
-      t = new Tty(k, `tty${n}`, n, (b) => { if (n === k.activeVt) out(b); });
+      t = new Tty(k, `tty${n}`, n, (b) => k.vtOut(n, b));
       t.isVt = true;
       t.rows = k.termRows || 25; t.cols = k.termCols || 80;
       k.vts.set(n, t);
@@ -111,7 +119,9 @@ export async function precompile(k, paths = ['/bin/busybox', '/bin/busybox.suid'
   for (const path of paths) {
     try {
       const ino = k.vfs.resolve(kp, kp.root, path, true);
-      const m = await WebAssembly.compile(ino.contentBytes());
+      const bytes = ino.contentBytes();
+      const m = await WebAssembly.compile(bytes);
+      moduleSource.set(m, bytes);
       ino.wasmModule = m; ino.wasmData = ino.data; ino.wasmSize = ino.size;
     } catch { /* compiled lazily on exec instead */ }
   }

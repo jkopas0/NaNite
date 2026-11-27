@@ -9,7 +9,7 @@
 // processes, so protocol code never re-enters itself.
 import { E } from './constants.js';
 import { fail } from './vfs.js';
-import { WaitQueue } from './sched.js';
+import { WaitQueue, hide } from './sched.js';
 import {
   ETH_P_ALL, ETH_P_IP, ETH_P_ARP, IPPROTO_ICMP, IPPROTO_TCP, IPPROTO_UDP, IPPROTO_RAW,
   AF_INET, AF_PACKET, SOCK_DGRAM, SOCK_RAW, SOCK_PACKET, IFF, RTF, BCAST,
@@ -265,6 +265,7 @@ export function installInet(K) {
   P.neighUpdate = function (n, mac) {
     n.mac = mac; n.state = 'REACHABLE'; n.updated = this.uptimeMs(); n.tries = 0;
     if (n.timer) { clearTimeout(n.timer); n.timer = null; }
+    n.due = null;
     const q = n.queue; n.queue = [];
     for (const pkt of q) { try { this.devXmit(n.dev, this.etherFrame(n.dev, n.mac, ETH_P_IP, pkt)); } catch {} }
   };
@@ -286,14 +287,18 @@ export function installInet(K) {
   P.neighProbe = function (n) {
     if (n.tries >= 3) {
       // unresolved: tell local senders (ICMP host unreachable to ourselves)
-      n.state = 'FAILED'; n.timer = null;
+      n.state = 'FAILED'; n.timer = null; n.due = null;
       const q = n.queue; n.queue = [];
       for (const pkt of q) this.icmpSendError(pkt, 3, 1, n.dev);
       return;
     }
     n.tries++;
     try { this.arpSend(n.dev, 1, MAC_ZERO, n.ip); } catch {}
-    n.timer = this.setTimeout(() => this.neighProbe(n), 1000);
+    this.neighArm(n, 1000);
+  };
+  P.neighArm = function (n, ms) {
+    n.due = this.uptimeMs() + ms;
+    hide(n, 'timer', this.setTimeout(() => { n.timer = null; n.due = null; this.neighProbe(n); }, Math.max(0, ms)));
   };
   P.neighFlush = function (dev) {
     for (const n of this.neigh) if (n.dev === dev && n.timer) clearTimeout(n.timer);
@@ -465,8 +470,8 @@ export function installInet(K) {
     const key = `${src}:${dst}:${rd16(pkt, 4)}:${pkt[9]}`;
     let q = this.frags.get(key);
     if (!q) {
-      q = { parts: [], total: -1, hdr: pkt.slice(0, ihl), timer: null };
-      q.timer = this.setTimeout(() => { this.frags.delete(key); this.snmp.Ip.ReasmFails++; }, 30000);
+      q = { parts: [], total: -1, hdr: pkt.slice(0, ihl) };
+      this.fragArm(key, q, 30000);
       this.frags.set(key, q);
     }
     const off = (frag & 0x1fff) * 8;
@@ -489,6 +494,10 @@ export function installInet(K) {
     wr16(out, 10, csum(out, 0, q.hdr.length));
     this.snmp.Ip.ReasmOKs++;
     return out;
+  };
+  P.fragArm = function (key, q, ms) {
+    q.due = this.uptimeMs() + ms;
+    hide(q, 'timer', this.setTimeout(() => { if (this.frags.get(key) === q) { this.frags.delete(key); this.snmp.Ip.ReasmFails++; } }, Math.max(0, ms)));
   };
   P.ipLocalDeliver = function (dev, pkt, cast = 'local') {
     const ihl = (pkt[0] & 15) * 4;

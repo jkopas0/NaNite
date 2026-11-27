@@ -59,6 +59,13 @@ jobs:
           grep -q 'uid=1001(user)' /tmp/boot.log
           grep -q 'inet addr:10\.0\.2\.' /tmp/boot.log
           grep -q 'bytes from 10\.0\.2\.2' /tmp/boot.log
+          printf 'X=snap; cd /tmp; sleep 300 &\n' > /tmp/s1.txt
+          node test/run.mjs --script-file /tmp/s1.txt --timeout 15000 --save /tmp/sys.nanite > /tmp/save.log 2>&1 || true
+          printf 'echo "$X $(pwd)"; jobs\n' > /tmp/s2.txt
+          node test/run.mjs --restore /tmp/sys.nanite --wait '/tmp$ ' --script-file /tmp/s2.txt --timeout 6000 > /tmp/restore.log 2>&1 || true
+          cat /tmp/save.log /tmp/restore.log
+          grep -q 'snap /tmp' /tmp/restore.log
+          grep -q 'Running *sleep 300' /tmp/restore.log
 
       - name: Stage site (web + licenses + GPL corresponding source)
         run: bash scripts/stage-site.sh "$GITHUB_WORKSPACE/_site"

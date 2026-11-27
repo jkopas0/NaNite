@@ -7,6 +7,7 @@
 import { E } from './constants.js';
 import { fail } from './vfs.js';
 import { Sock } from './inet.js';
+import { hide } from './sched.js';
 import {
   AF_INET, SOCK_STREAM, IPPROTO_TCP, ByteQ, rd16, rd32, wr16, wr32,
   csumPartial, csumFold, pseudoSum, seqAdd, seqDiff, seqLt, seqLe, seqGt, seqGe,
@@ -16,6 +17,7 @@ const FIN = 1, SYN = 2, RST = 4, PSH = 8, ACK = 16, URG = 32;
 const RTO_INIT = 1000, RTO_MIN = 200, RTO_MAX = 120000;
 const SYNCED = new Set(['ESTABLISHED', 'FIN_WAIT1', 'FIN_WAIT2', 'CLOSE_WAIT', 'CLOSING', 'LAST_ACK', 'TIME_WAIT']);
 const RCV_CAP = 262144, SND_CAP = 262144, RCV_WSCALE = 3;
+const TCP_TIMERS = { rtx: 'tcpRtxFire', tw: 'tcpDestroy', fin: 'tcpDestroy' };
 const randIss = () => (Math.random() * 4294967296) >>> 0;
 
 export function installTcp(K) {
@@ -28,7 +30,8 @@ export function installTcp(K) {
     s.rcvCap = RCV_CAP; s.sndCap = SND_CAP;
     s.rcvq = new ByteQ(4096); s.sndq = new ByteQ(4096);
     s.acceptQ = []; s.synCount = 0; s.backlog = 0;
-    s.timers = {};
+    hide(s, 'timers', {});
+    s.timerDue = {};
     s.everConnected = false;
   };
   const resetConn = (s) => {
@@ -143,14 +146,24 @@ export function installTcp(K) {
   };
 
   // ---- timers -------------------------------------------------------------------------------------
-  P.tcpTimer = function (s, name, ms, fn) {
+  // Connection timers: the handle is host state, the deadline is saved
+  // with the socket (s.timerDue) so a restored system re-arms it.
+  P.tcpTimer = function (s, name, ms) {
     if (s.timers[name]) clearTimeout(s.timers[name]);
-    s.timers[name] = ms === null ? null : this.setTimeout(() => { s.timers[name] = null; fn(); }, ms);
+    s.timers[name] = null;
+    delete s.timerDue[name];
+    if (ms === null) return;
+    s.timerDue[name] = this.uptimeMs() + ms;
+    s.timers[name] = this.setTimeout(() => {
+      s.timers[name] = null;
+      delete s.timerDue[name];
+      this[TCP_TIMERS[name]](s);
+    }, Math.max(0, ms));
   };
   P.tcpArmRtx = function (s, restart = false) {
     if (s.timers.rtx && !restart) return;
     const ms = Math.min(RTO_MAX, s.rto * (1 << Math.min(s.backoff, 10)));
-    this.tcpTimer(s, 'rtx', ms, () => this.tcpRtxFire(s));
+    this.tcpTimer(s, 'rtx', ms);
   };
   P.tcpStopRtx = function (s) { this.tcpTimer(s, 'rtx', null); };
   P.tcpRtxFire = function (s) {
@@ -207,13 +220,14 @@ export function installTcp(K) {
     if (st === 'ESTABLISHED') s.everConnected = true;
     if (st === 'TIME_WAIT') {
       this.tcpStopRtx(s);
-      this.tcpTimer(s, 'tw', 60000, () => this.tcpDestroy(s));
+      this.tcpTimer(s, 'tw', 60000);
     }
     s.wake();
   };
   // Forget a connection. The Sock stays usable (state CLOSED) for its fd.
   P.tcpDestroy = function (s) {
     for (const n of Object.keys(s.timers)) if (s.timers[n]) { clearTimeout(s.timers[n]); s.timers[n] = null; }
+    s.timerDue = {};
     this.ackPending.delete(s);
     if (s.tcpState === 'SYN_RECV' && s.parent) s.parent.synCount = Math.max(0, s.parent.synCount - 1);
     if (s.parent) { const i = s.parent.acceptQ.indexOf(s); if (i >= 0) s.parent.acceptQ.splice(i, 1); }
@@ -295,7 +309,7 @@ export function installTcp(K) {
     else if (s.tcpState === 'FIN_WAIT2') this.tcpOrphanFinWait2(s);
   };
   P.tcpOrphanFinWait2 = function (s) {
-    if (s.orphan && s.tcpState === 'FIN_WAIT2') this.tcpTimer(s, 'fin', this.netSysctl.tcp_fin_timeout * 1000, () => this.tcpDestroy(s));
+    if (s.orphan && s.tcpState === 'FIN_WAIT2') this.tcpTimer(s, 'fin', this.netSysctl.tcp_fin_timeout * 1000);
   };
   P.tcpShutdown = function (s, how) {
     if (!SYNCED.has(s.tcpState) && s.tcpState !== 'SYN_SENT' && s.tcpState !== 'SYN_RECV') fail(E.ENOTCONN);
@@ -506,7 +520,7 @@ export function installTcp(K) {
       (seqGe(seqAdd(seq, segLen - 1), s.rcvNxt) && seqLt(seqAdd(seq, segLen - 1), seqAdd(s.rcvNxt, wnd))));
     if (!ok && segLen > 0 && seqLt(seq, s.rcvNxt) && seqGe(seqAdd(seq, segLen), s.rcvNxt)) ok = true;   // overlaps rcv_nxt
     if (!ok) {
-      if (s.tcpState === 'TIME_WAIT' && (h.flags & FIN)) this.tcpTimer(s, 'tw', 60000, () => this.tcpDestroy(s));
+      if (s.tcpState === 'TIME_WAIT' && (h.flags & FIN)) this.tcpTimer(s, 'tw', 60000);
       if (!(h.flags & RST)) this.tcpSendAck(s);
       return;
     }
@@ -592,7 +606,7 @@ export function installTcp(K) {
       else if (s.tcpState === 'LAST_ACK') { this.tcpDestroy(s); return; }
     }
     if (s.tcpState === 'TIME_WAIT') {
-      if (h.flags & FIN) { this.tcpSendAck(s); this.tcpTimer(s, 'tw', 60000, () => this.tcpDestroy(s)); }
+      if (h.flags & FIN) { this.tcpSendAck(s); this.tcpTimer(s, 'tw', 60000); }
       return;
     }
     if ((h.flags & FIN) && s.finRcvd && seqLt(seq, s.rcvNxt)) this.tcpSendAck(s);   // retransmitted FIN

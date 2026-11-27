@@ -90,7 +90,29 @@ this repository), linked from the page footer.
   `?net=wss://…` connects `eth0` to an Ethernet-over-WebSocket relay instead
   (one frame per binary message, as websockproxy-style relays use), which
   can give real internet access; that relay's network then provides DHCP.
-  `?net=none` removes the NIC.
+  `?net=none` removes the NIC. The page waits up to 5 s for a relay before
+  booting, so DHCP at boot finds the relay's network; a URL that cannot work
+  (malformed, not `ws(s)://`, or `ws://` from an `https` page) leaves `eth0`
+  unplugged and shows why. Pages served over plain `http` from a LAN
+  address have no Web Locks, so there the tabs elect the gateway over a
+  `BroadcastChannel` instead (the oldest live tab runs it).
+- **Save states** (`web/kernel/snapshot.js`). **Save** writes the whole
+  running machine to one `.nanite` file; **Load** (or dropping the file on
+  the page) brings it back exactly where it was: processes mid-system-call,
+  open files, pipes, terminals, TCP connections, the network configuration
+  and timers. Snapshots happen between scheduler slices, when every process
+  is unwound at a system call, so a process is saved as its wasm linear
+  memory plus stack pointer and restored the way `fork()` makes a child. The
+  rest of the kernel's object graph goes into gzipped JSON with shared
+  objects and buffers kept shared. `/proc` and `/sys` are rebuilt rather
+  than saved. Timers keep their deadlines on the kernel's uptime clock, which
+  carries on from the snapshot; wall-clock time is the host's. A typical
+  snapshot is 2–3 MB. Each file records its container format and a schema
+  fingerprint: a hash of the kernel code whose objects it holds. A file
+  from another NaNite version, or one that is damaged (gzip CRC, sizes,
+  every reference and class checked), is rejected with the reason. The
+  file is checked, and the system restored, in a second worker, so the
+  running system is replaced only once the load has succeeded.
 
 ## Build
 
@@ -115,7 +137,8 @@ Open <http://localhost:8642>. Boot parameters can be passed as
 them.
 
 Tests in Node: `node web/test/run.mjs --script-file web/test/sweep1.txt`
-(add `--net` for an `eth0` with the gateway). For two machines:
+(add `--net` for an `eth0` with the gateway, `--save FILE` to snapshot the
+system when the run ends, `--restore FILE` to start from a snapshot). For two machines:
 `node web/test/net.mjs web/test/net-a.txt web/test/net-b.txt`.
 
 ## Known differences from a real machine
@@ -128,8 +151,11 @@ Tests in Node: `node web/test/run.mjs --script-file web/test/sweep1.txt`
   netlink, which BusyBox here does not use. Every tab boots as `nanite`, so
   DNS on the LAN sees the same name from each; set a hostname and restart
   `udhcpc` to tell machines apart.
-- **No disks or persistence.** Reloading the page is a reboot; `filetool.sh`
-  has no backup device.
+- **No disks.** Reloading the page is a reboot; `filetool.sh` has no backup
+  device. Save states are the way to keep a system, but a snapshot only
+  loads into the NaNite version that wrote it (see above). A
+  restored `eth0` keeps its MAC address and DHCP lease, so don't run a
+  snapshot and its original side by side on the same LAN.
 - **Non-BusyBox programs are reimplementations.** `sudo` (1.7.8p1 behaviour,
   real `/etc/sudoers`), udev, `blkid`, e2fsprogs and the rest print what they
   would on a disk-less machine, but are not the original code.

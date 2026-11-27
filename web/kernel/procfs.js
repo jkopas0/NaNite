@@ -150,9 +150,11 @@ export function installProcfs(K) {
   };
 
   // ---- /proc ----------------------------------------------------------------------------
-  P.makeProcFs = function () {
+  // `into`: an existing FileSystem object to build into (snapshot restore)
+  P.makeProcFs = function (into) {
     const k = this;
-    const fs = this.vfs.newFs('proc', { magic: 0x9fa0 });
+    const fs = into ? Object.assign(into, this.vfs.newFs('proc', { magic: 0x9fa0 })) : this.vfs.newFs('proc', { magic: 0x9fa0 });
+    fs.synthetic = 'proc';      // rebuilt, not saved, by snapshots
     const pidDirs = new Map();
     const T = (s) => () => s;
 
@@ -384,9 +386,10 @@ export function installProcfs(K) {
   };
 
   // ---- /sys ---------------------------------------------------------------------------------
-  P.makeSysFs = function () {
+  P.makeSysFs = function (into) {
     const k = this;
-    const fs = this.vfs.newFs('sysfs', { magic: 0x62656572 });
+    const fs = into ? Object.assign(into, this.vfs.newFs('sysfs', { magic: 0x62656572 })) : this.vfs.newFs('sysfs', { magic: 0x62656572 });
+    fs.synthetic = 'sysfs';
     const v = this.vfs;
     const root = new Inode(fs, S.IFDIR | 0o555);
     root.parent = root;

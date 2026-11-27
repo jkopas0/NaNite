@@ -3,12 +3,14 @@
 // With --script, the text is typed into the console (once a prompt appears)
 // and output is printed; the run ends after --timeout ms. --net adds eth0 on
 // a private segment with the LAN gateway (DHCP, DNS, NTP); see net.mjs for
-// several machines.
-import { readFileSync } from 'node:fs';
+// several machines. --save FILE writes a snapshot of the system when the run
+// ends; --restore FILE starts from one instead of booting.
+import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createKernel, boot } from '../kernel/index.js';
+import { saveSnapshot, restoreSnapshot, screenReplay } from '../kernel/snapshot.js';
 import { memoryHub } from '../net/links.js';
 import { LanRouter } from '../net/router.js';
 
@@ -46,9 +48,27 @@ if (flag('--net')) {
   link.onframe = (f) => dev.receive(f);
 }
 
-const rootfs = gunzipSync(readFileSync(rootfsPath));
 const t0 = Date.now();
-boot(k, new Uint8Array(rootfs), opt('--init', '/init'));
+const restoreFrom = opt('--restore', null);
+const saveTo = opt('--save', null);
+if (restoreFrom) {
+  await restoreSnapshot(k, readFileSync(restoreFrom));
+  const screen = screenReplay(k);
+  output += Buffer.from(screen).toString('utf8');
+  process.stdout.write(screen);
+  process.stderr.write(`\n[run.mjs] restored ${restoreFrom} in ${Date.now() - t0} ms\n`);
+} else {
+  boot(k, new Uint8Array(gunzipSync(readFileSync(rootfsPath))), opt('--init', '/init'));
+}
+const finish = async () => {
+  if (saveTo) {
+    const t = Date.now();
+    const snap = await saveSnapshot(k);
+    writeFileSync(saveTo, snap);
+    process.stderr.write(`\n[run.mjs] saved ${saveTo}: ${(snap.length / 1048576).toFixed(1)} MiB in ${Date.now() - t} ms\n`);
+  }
+  process.exit(0);
+};
 
 if (script) {
   let sent = false;
@@ -74,11 +94,11 @@ if (script) {
     process.stderr.write(`\n[run.mjs] ${((Date.now() - t0) / 1000).toFixed(1)}s, ${k.procs.size} procs\n`);
     if (flag('--dump')) for (const p of k.procs.values())
       process.stderr.write(`  pid ${p.pid} ppid ${p.ppid} pgid ${p.pgid} sid ${p.sid} ${p.state}${p.stopped ? 'T' : ''} ${p.comm} argv=${JSON.stringify(p.argv)} ctty=${p.ctty?.name} waits=${p.waitQueues.length} pending=${p.pending} mask=${p.sigmask}\n`);
-    process.exit(0);
+    finish();
   }, timeout);
 } else {
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
   process.stdin.on('data', (d) => k.termInput(new Uint8Array(d)));
   process.stdout.on('resize', () => k.termResize(process.stdout.rows, process.stdout.columns));
-  if (timeout) setTimeout(() => process.exit(0), timeout);
+  if (timeout) setTimeout(finish, timeout);
 }

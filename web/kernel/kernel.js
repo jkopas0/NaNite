@@ -12,9 +12,12 @@
 import { E, SYS, SIG, NSIG, SIG_DFL, SIG_IGN, SA, CLD, S, O } from './constants.js';
 import { VFS, KError, fail, isReg, isDir } from './vfs.js';
 import { Process, MM } from './process.js';
-import { WaitQueue, Block, enc, dec } from './sched.js';
+import { WaitQueue, Block, enc, dec, hide } from './sched.js';
 
 export const ASYNC_SIZE = 256 * 1024;
+
+// compiled module -> the bytes it was compiled from (snapshots save processes by these)
+export const moduleSource = new WeakMap();
 
 export class ProcExit extends Error { constructor() { super('process exit'); } }
 export class ExecDone extends Error { constructor() { super('exec'); } }
@@ -132,6 +135,7 @@ export class Kernel {
     for (const q of p.waitQueues) q.remove(p);
     p.waitQueues = [];
     if (p.waitTimer) { clearTimeout(p.waitTimer); p.waitTimer = null; }
+    p.waitDeadline = null;
     if (p.state === 'S') { p.state = 'R'; this.enqueue(p); }
   }
 
@@ -306,12 +310,15 @@ export class Kernel {
     if (p.handlerDepth > 0) { p.sysState = null; return -E.EINTR; }
     p.state = 'S';
     for (const q of blk.queues) q.add(p);
-    if (blk.timeoutMs >= 0) {
-      p.waitTimer = this.setTimeout(() => { p.waitTimer = null; this.wake(p); }, blk.timeoutMs);
-    }
+    if (blk.timeoutMs >= 0) this.armSleepTimer(p, blk.timeoutMs);
     p.resume = { kind: 'retry' };
     this.startUnwind(p, 'block');
     return 0;
+  }
+
+  armSleepTimer(p, ms) {
+    p.waitDeadline = this.uptimeMs() + ms;
+    hide(p, 'waitTimer', this.setTimeout(() => { p.waitTimer = null; p.waitDeadline = null; this.wake(p); }, Math.max(0, ms)));
   }
 
   block(queues, timeoutMs = -1, noRestart = false) {
@@ -463,6 +470,7 @@ export class Kernel {
     if (ino.wasmModule && ino.wasmData === ino.data && ino.wasmSize === ino.size) return ino.wasmModule;
     const bytes = ino.contentBytes();
     const m = new WebAssembly.Module(bytes);
+    moduleSource.set(m, bytes);
     const exps = WebAssembly.Module.exports(m).map(x => x.name);
     for (const need of ['_start', 'memory', 'asyncify_start_unwind', '__stack_pointer', '__indirect_function_table']) {
       if (!exps.includes(need)) fail(E.ENOEXEC);

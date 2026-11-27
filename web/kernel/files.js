@@ -84,27 +84,27 @@ export function toBytes(x) {
 }
 
 // --- character devices -----------------------------------------------------------
-const nullOps = {
+export const nullOps = {
   read() { return new Uint8Array(0); },
   write(k, p, f, b) { return b.length; },
   poll() { return { mask: POLL.IN | POLL.OUT, queues: [] }; },
   ioctl() { fail(E.ENOTTY); },
   seekable: true, size() { return 0; }, noPos: true,
 };
-const zeroOps = {
+export const zeroOps = {
   read(k, p, f, len) { return new Uint8Array(Math.min(len, 1 << 20)); },
   write(k, p, f, b) { return b.length; },
   poll() { return { mask: POLL.IN | POLL.OUT, queues: [] }; },
   ioctl() { fail(E.ENOTTY); },
   seekable: true, size() { return 0; }, noPos: true,
 };
-const fullOps = { ...zeroOps, write() { fail(E.ENOSPC); } };
+export const fullOps = { ...zeroOps, write() { fail(E.ENOSPC); } };
 function randomBytes(n) {
   const b = new Uint8Array(n);
   for (let i = 0; i < n; i += 65536) crypto.getRandomValues(b.subarray(i, Math.min(n, i + 65536)));
   return b;
 }
-const randomOps = {
+export const randomOps = {
   read(k, p, f, len) { return randomBytes(Math.min(len, 1 << 20)); },
   write(k, p, f, b) { return b.length; },
   poll() { return { mask: POLL.IN | POLL.OUT, queues: [] }; },
@@ -114,7 +114,7 @@ const randomOps = {
   },
   seekable: true, size() { return 0; }, noPos: true,
 };
-const kmsgOps = {
+export const kmsgOps = {
   read(k, p, f, len) {
     if (f.kmsgIdx === undefined) f.kmsgIdx = 0;
     if (f.kmsgIdx >= k.klog.length) {
@@ -139,7 +139,7 @@ const kmsgOps = {
   ioctl() { fail(E.ENOTTY); },
   seekable: false,
 };
-const enxio = { open() { fail(E.ENXIO); } };
+export const enxio = { open() { fail(E.ENXIO); } };
 
 // --- block devices: a simple sparse memory-backed disk ------------------------------
 export class BlockDev {
@@ -200,7 +200,7 @@ export const blockOps = {
 
 // RTC (/dev/rtc0) — RTC_RD_TIME returns the host clock (UTC).
 const RTC_RD_TIME = 0x80247009, RTC_SET_TIME = 0x4024700a, RTC_UIE_ON = 0x7003, RTC_UIE_OFF = 0x7004;
-const rtcOps = {
+export const rtcOps = {
   read(k, p, f, len) { return k.block([], 1000); },
   write() { fail(E.EINVAL); },
   poll() { return { mask: 0, queues: [] }; },

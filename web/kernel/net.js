@@ -17,21 +17,22 @@ const MSG = { OOB: 1, PEEK: 2, DONTROUTE: 4, CTRUNC: 8, TRUNC: 0x20, DONTWAIT: 0
 const SOL_SOCKET = 1, SOL_IP = 0, SOL_TCP = 6, SOL_RAW = 255, SOL_PACKET = 263;
 const POLL_NVAL = 0x20;
 
+export const sockOps = {
+  read(k, p, f, len) {
+    const r = k.sockRecv(p, f, len, 0);
+    return r && r.data ? r.data : r;
+  },
+  write(k, p, f, b) { return k.sockSend(p, f, b, 0, null); },
+  poll(k, p, f) { return { mask: k.sockPoll(f.sk), queues: [f.sk.wq] }; },
+  ioctl(k, p, f, req, arg) { return k.sockIoctl(p, f, req >>> 0, arg >>> 0); },
+  close(k, f) { k.sockRelease(f.sk); },
+};
+
 export function installNet(K) {
   installInet(K);
   installTcp(K);
   const P = K.prototype;
 
-  const sockOps = {
-    read(k, p, f, len) {
-      const r = k.sockRecv(p, f, len, 0);
-      return r && r.data ? r.data : r;
-    },
-    write(k, p, f, b) { return k.sockSend(p, f, b, 0, null); },
-    poll(k, p, f) { return { mask: k.sockPoll(f.sk), queues: [f.sk.wq] }; },
-    ioctl(k, p, f, req, arg) { return k.sockIoctl(p, f, req >>> 0, arg >>> 0); },
-    close(k, f) { k.sockRelease(f.sk); },
-  };
 
   // ---- sockaddr helpers -----------------------------------------------------------------------
   const readIn = (p, addr, len) => {

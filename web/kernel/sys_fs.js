@@ -15,7 +15,7 @@ const MAGIC = {
   tmpfs: 0x01021994, rootfs: 0x01021994, devtmpfs: 0x01021994, ramfs: 0x858458f6,
   proc: 0x9fa0, sysfs: 0x62656572, devpts: 0x1cd1, pipefs: 0x50495045, sockfs: 0x534f434b,
 };
-const pathOps = {
+export const pathOps = {
   read() { fail(E.EBADF); }, write() { fail(E.EBADF); },
   poll() { return { mask: POLL.NVAL, queues: [] }; }, ioctl() { fail(E.EBADF); },
 };

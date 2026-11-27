@@ -2,7 +2,7 @@
 import { E, SIG, NSIG, SA, CLD, W, MAP, CLONE, PAGE } from './constants.js';
 import { fail } from './vfs.js';
 import { UNWOUND, LongJump, ASYNC_SIZE } from './kernel.js';
-import { enc } from './sched.js';
+import { enc, hide } from './sched.js';
 
 const bit = (s) => 1n << BigInt(s - 1);
 const UNBLOCKABLE = bit(SIG.KILL) | bit(SIG.STOP);
@@ -447,18 +447,17 @@ export function installProc(K) {
     const iv = p.i32(val >>> 0) * 1000 + p.i32((val >>> 0) + 4) / 1000;
     const v = p.i32((val >>> 0) + 8) * 1000 + p.i32((val >>> 0) + 12) / 1000;
     if (p.itimer) { clearTimeout(p.itimer.handle); p.itimer = null; }
-    if (v > 0) {
-      const arm = (ms) => {
-        p.itimer = { deadline: this.uptimeMs() + ms, interval: iv, handle: this.setTimeout(() => {
-          if (p.state === 'Z') return;
-          this.sendSignal(p, SIG.ALRM);
-          if (iv > 0) arm(iv); else p.itimer = null;
-          this.schedule();
-        }, ms) };
-      };
-      arm(v);
-    }
+    if (v > 0) this.armItimer(p, v, iv);
     return 0;
+  };
+  P.armItimer = function (p, ms, iv) {
+    p.itimer = { deadline: this.uptimeMs() + ms, interval: iv };
+    hide(p.itimer, 'handle', this.setTimeout(() => {
+      if (p.state === 'Z') return;
+      this.sendSignal(p, SIG.ALRM);
+      if (iv > 0) this.armItimer(p, iv, iv); else p.itimer = null;
+      this.schedule();
+    }, Math.max(0, ms)));
   };
   P.sys_times = function (p, buf) {
     if (buf) {

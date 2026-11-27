@@ -121,6 +121,7 @@ export function boot(k, rootfs, initPath = '/init') {
   if (!k.vfs.rootMount) loadRoot(k, rootfs);
   k.log(5, `Linux version ${k.uts.release} (${k.uts.builder}) (${k.uts.compiler}) ${k.uts.version}`);
   k.log(6, `Command line: ${k.cmdline}`);
+  for (const d of k.ifaces) if (!d.loopback) k.logNic(d);
   k.log(6, 'Run /init as init process');
   const p = k.spawnInit(initPath, [initPath], ['HOME=/', 'TERM=linux']);
   // kernel threads occupy the pids after init, as on a real boot

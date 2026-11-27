@@ -1,0 +1,19 @@
+@wait 2500
+sudo hostname alpha
+sudo kill $(cat /var/run/udhcpc.eth0.pid)
+sudo udhcpc -b -i eth0 -x hostname:alpha -p /var/run/udhcpc.eth0.pid >/dev/null 2>&1
+@wait 2500
+ifconfig eth0
+route -n
+cat /etc/resolv.conf
+printf 'HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\nhello from alpha\n' > /tmp/resp
+nc -l -p 8080 < /tmp/resp > /tmp/req &
+dd if=/dev/urandom of=/tmp/blob bs=1k count=1024 2>/dev/null; md5sum /tmp/blob
+nc -l -p 9000 < /tmp/blob &
+nc -u -l -p 7000 </dev/null > /tmp/udp &
+@wait 12000
+cat /tmp/req
+cat /tmp/udp
+netstat -tn
+arp -a
+cat /proc/net/dev

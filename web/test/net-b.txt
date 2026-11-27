@@ -1,0 +1,19 @@
+@wait 2500
+sudo hostname beta
+sudo kill $(cat /var/run/udhcpc.eth0.pid)
+sudo udhcpc -b -i eth0 -x hostname:beta -p /var/run/udhcpc.eth0.pid >/dev/null 2>&1
+@wait 4500
+nslookup alpha
+ping -c 2 alpha
+ping -c 1 -s 4000 alpha
+wget -O - http://alpha:8080/index.html
+time nc alpha 9000 </dev/null > /tmp/blob2
+md5sum /tmp/blob2
+echo datagram | nc -u -w 1 alpha 7000
+nc alpha 9999; echo refused rc=$?
+nc -w 5 10.0.2.99 80; echo unreachable rc=$?
+nc 1.1.1.1 80; echo nonet rc=$?
+sudo traceroute -n -m 3 8.8.8.8
+sudo ntpd -nq -p gateway; echo ntpd rc=$?
+ping -c 1 google.com
+arp -a

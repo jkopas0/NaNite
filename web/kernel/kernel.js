@@ -144,7 +144,9 @@ export class Kernel {
   runSlice() {
     this.scheduled = false;
     const deadline = this.uptimeMs() + 30;
-    while (this.runq.length && !this.halted) {
+    while ((this.runq.length || this.netQ?.length) && !this.halted) {
+      if (this.netQ?.length) this.netRun();      // network softirq
+      if (!this.runq.length) break;
       const p = this.runq.shift();
       p.queued = false;
       if (p.state !== 'R' || p.stopped) continue;

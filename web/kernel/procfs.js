@@ -266,6 +266,13 @@ export function installProcfs(K) {
     };
     const sysctl = (val, store) => gen(fs, store ? 0o644 : 0o444, typeof val === 'function' ? val : T(val + '\n'), store);
     const rootWrite = (fn) => (p, b) => { if (p.euid !== 0) fail(E.EACCES); fn(dec.decode(b).replace(/\n$/, '')); };
+    const netInt = (n) => sysctl(() => k.netSysctl[n] + '\n', rootWrite(v => { const x = parseInt(v, 10); if (!Number.isFinite(x)) fail(E.EINVAL); k.netSysctl[n] = x; }));
+    const netVec = (n) => sysctl(() => k.netSysctl[n].join('\t') + '\n', rootWrite(v => {
+      const x = v.trim().split(/\s+/).map(t => parseInt(t, 10));
+      if (x.length !== 2 || x.some(t => !Number.isFinite(t))) fail(E.EINVAL);
+      if (n === 'ip_local_port_range' && (x[0] < 1 || x[1] > 65535 || x[0] > x[1])) fail(E.EINVAL);
+      k.netSysctl[n] = x;
+    }));
     const sys = staticDir(fs, [
       ['kernel', staticDir(fs, [
         ['hostname', sysctl(() => k.hostname + '\n', rootWrite(v => { k.hostname = v.slice(0, 64); }))],
@@ -287,21 +294,30 @@ export function installProcfs(K) {
         ['file-max', sysctl('101052')],
       ])],
       ['net', staticDir(fs, [
-        ['ipv4', staticDir(fs, [['ip_forward', sysctl('0', rootWrite(() => {}))]])],
-        ['core', staticDir(fs, [['somaxconn', sysctl('4096')]])],
+        ['ipv4', staticDir(fs, [
+          ...['ip_forward', 'ip_default_ttl', 'icmp_echo_ignore_all', 'icmp_echo_ignore_broadcasts', 'tcp_syn_retries',
+            'tcp_synack_retries', 'tcp_retries2', 'tcp_fin_timeout', 'tcp_keepalive_time', 'tcp_keepalive_intvl',
+            'tcp_keepalive_probes'].map(n => [n, netInt(n)]),
+          ['ip_local_port_range', netVec('ip_local_port_range')], ['ping_group_range', netVec('ping_group_range')],
+          ['tcp_rmem', sysctl(() => k.netSysctl.tcp_rmem.join('\t') + '\n')], ['tcp_wmem', sysctl(() => k.netSysctl.tcp_wmem.join('\t') + '\n')],
+          ['tcp_congestion_control', sysctl('reno')], ['tcp_window_scaling', sysctl('1')], ['tcp_sack', sysctl('0')], ['tcp_timestamps', sysctl('0')],
+        ])],
+        ['core', staticDir(fs, [['somaxconn', netInt('somaxconn')], ['rmem_default', sysctl('212992')], ['wmem_default', sysctl('212992')], ['rmem_max', sysctl('212992')], ['wmem_max', sysctl('212992')]])],
       ])],
     ]);
     const net = staticDir(fs, [
-      ['dev', gen(fs, 0o444, () => k.netDevText ? k.netDevText() : '')],
-      ['route', gen(fs, 0o444, () => k.netRouteText ? k.netRouteText() : 'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n')],
-      ['tcp', gen(fs, 0o444, T('  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n'))],
-      ['udp', gen(fs, 0o444, T('   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops\n'))],
+      ['dev', gen(fs, 0o444, () => k.netDevText())],
+      ['route', gen(fs, 0o444, () => k.netRouteText())],
+      ['arp', gen(fs, 0o444, () => k.netArpText())],
+      ['tcp', gen(fs, 0o444, () => k.netTcpText())],
+      ['udp', gen(fs, 0o444, () => k.netUdpText())],
+      ['raw', gen(fs, 0o444, () => k.netUdpText(true))],
+      ['packet', gen(fs, 0o444, () => k.netPacketText())],
+      ['snmp', gen(fs, 0o444, () => k.netSnmpText())],
       ['tcp6', gen(fs, 0o444, T('  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n'))],
       ['udp6', gen(fs, 0o444, T('  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops\n'))],
-      ['raw', gen(fs, 0o444, T('  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops\n'))],
+      ['raw6', gen(fs, 0o444, T('  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops\n'))],
       ['unix', gen(fs, 0o444, () => k.netUnixText ? k.netUnixText() : 'Num       RefCount Protocol Flags    Type St Inode Path\n')],
-      ['arp', gen(fs, 0o444, T('IP address       HW type     Flags       HW address            Mask     Device\n'))],
-      ['snmp', gen(fs, 0o444, T(''))],
     ]);
     const statics = new Map([
       ['fb', gen(fs, 0o444, T(''))],
@@ -403,11 +419,26 @@ export function installProcfs(K) {
     attr('block/zram0/reset', '', () => { zram.size = 0; zram.chunks.clear(); }, 0o200);
     attr('block/zram0/max_comp_streams', '1', () => {});
     attr('block/zram0/mm_stat', () => `0 0 0 0 0 0 0 0 0`);
-    attr('class/net/lo/address', '00:00:00:00:00:00');
-    attr('class/net/lo/mtu', '65536');
-    attr('class/net/lo/operstate', 'unknown');
-    attr('class/net/lo/type', '772');
-    attr('class/net/lo/flags', '0x9');
+    for (const d of k.ifaces) {
+      const b = `class/net/${d.name}/`;
+      const hex = (m) => Array.from(m, x => x.toString(16).padStart(2, '0')).join(':');
+      attr(b + 'address', () => hex(d.mac) + '\n');
+      attr(b + 'broadcast', () => (d.loopback ? '00:00:00:00:00:00' : 'ff:ff:ff:ff:ff:ff') + '\n');
+      attr(b + 'addr_len', '6');
+      attr(b + 'mtu', () => d.mtu + '\n');
+      attr(b + 'tx_queue_len', () => d.txq + '\n');
+      attr(b + 'operstate', () => (d.loopback ? 'unknown' : d.up && d.carrier ? 'up' : 'down') + '\n');
+      attr(b + 'carrier', () => { if (!d.up) fail(E.EINVAL); return (d.carrier ? 1 : 0) + '\n'; });
+      attr(b + 'type', String(d.type));
+      attr(b + 'ifindex', () => d.index + '\n');
+      attr(b + 'iflink', () => d.index + '\n');
+      attr(b + 'flags', () => '0x' + d.flags.toString(16) + '\n');
+      attr(b + 'uevent', () => `INTERFACE=${d.name}\nIFINDEX=${d.index}\n`);
+      for (const [f, key] of [['rx_bytes', 'rxB'], ['rx_packets', 'rxP'], ['rx_errors', 'rxErr'], ['rx_dropped', 'rxDrop'], ['multicast', 'rxMcast'],
+        ['tx_bytes', 'txB'], ['tx_packets', 'txP'], ['tx_errors', 'txErr'], ['tx_dropped', 'txDrop'], ['tx_carrier_errors', 'txCarrier']]) {
+        attr(b + 'statistics/' + f, () => d.stats[key] + '\n');
+      }
+    }
     attr('class/rtc/rtc0/name', 'rtc_cmos rtc_cmos');
     attr('class/rtc/rtc0/dev', '253:0');
     attr('class/tty/tty1/dev', '4:1');

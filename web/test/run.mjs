@@ -1,12 +1,16 @@
 // Boot the kernel in Node with the host terminal as the console.
-//   node web/test/run.mjs [--script "cmds"] [--timeout ms] [--init /init] [--debug]
+//   node web/test/run.mjs [--script "cmds"] [--timeout ms] [--init /init] [--debug] [--net]
 // With --script, the text is typed into the console (once a prompt appears)
-// and output is printed; the run ends after --timeout ms.
+// and output is printed; the run ends after --timeout ms. --net adds eth0 on
+// a private segment with the LAN gateway (DHCP, DNS, NTP); see net.mjs for
+// several machines.
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createKernel, boot } from '../kernel/index.js';
+import { memoryHub } from '../net/links.js';
+import { LanRouter } from '../net/router.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -32,6 +36,15 @@ const k = createKernel({
   onHalt(why) { setTimeout(() => process.exit(0), 50); },
 });
 k.termResize(process.stdout.rows || 25, process.stdout.columns || 80);
+if (flag('--net')) {
+  const hub = memoryHub();
+  const gwPort = hub.port();
+  const gw = new LanRouter({ send: (f) => gwPort.send(f) });
+  gwPort.onframe = (f) => gw.receive(f);
+  const link = hub.port();
+  const dev = k.attachEther({ name: 'eth0', mac: '52:54:00:12:34:56', link });
+  link.onframe = (f) => dev.receive(f);
+}
 
 const rootfs = gunzipSync(readFileSync(rootfsPath));
 const t0 = Date.now();

@@ -188,7 +188,18 @@ await new Promise((resolve) => {
 });
 fit.fit();
 new ResizeObserver(() => fit.fit()).observe(el);
-worker.postMessage({ type: 'boot', cols: term.cols, rows: term.rows, cmdline: params.get('cmdline') });
+// eth0: ?net=lan (default) joins the LAN shared by this origin's NaNite
+// tabs; ?net=none leaves it out; ?net=wss://relay/ uses an Ethernet relay.
+// The MAC address is kept per tab so a reload gets the same DHCP lease.
+const newMac = () => ['52', '54', '00', ...Array.from(crypto.getRandomValues(new Uint8Array(3)), x => x.toString(16).padStart(2, '0'))].join(':');
+// A duplicated tab inherits sessionStorage; a lock per MAC keeps two live
+// tabs from sharing one.
+const claim = (m) => !navigator.locks ? Promise.resolve(true) : new Promise((res) =>
+  navigator.locks.request(`nanite-mac:${m}`, { ifAvailable: true }, (lock) => { res(!!lock); return lock ? new Promise(() => {}) : undefined; }));
+let mac = sessionStorage.getItem('nanite-mac') || newMac();
+while (!(await claim(mac))) mac = newMac();
+sessionStorage.setItem('nanite-mac', mac);
+worker.postMessage({ type: 'boot', cols: term.cols, rows: term.rows, cmdline: params.get('cmdline'), net: params.get('net') || 'lan', mac });
 window.tcTerm = term;   // for debugging from the console
 </script>
 </body>

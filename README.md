@@ -44,9 +44,11 @@ this repository), linked from the page footer.
 | `.github/workflows/pages.yml`, `scripts/stage-site.sh` | build and publish to GitHub Pages |
 | `extras/` | C replacements for Tiny Core's non-BusyBox binaries (sudo, udevd/udevadm, blkid, rotdash, …) |
 | `scripts/` | `fetch.sh`, `build-all.sh` and the individual build steps (run in WSL/Linux) |
-| `web/kernel/` | the JS kernel: processes, scheduler, signals, VFS, tty, procfs/sysfs, sockets |
+| `web/kernel/` | the JS kernel: processes, scheduler, signals, VFS, tty, procfs/sysfs, TCP/IP stack and sockets |
+| `web/net/` | what eth0 plugs into: the browser LAN, a WebSocket relay link, and the LAN's virtual gateway |
 | `web/index.html`, `web/worker.js` | xterm.js terminal; the kernel runs in a module Worker |
 | `web/test/run.mjs` | boots the same kernel in Node, for scripted tests |
+| `web/test/net.mjs` | boots several machines on one Ethernet segment, for network tests |
 
 ## How it works
 
@@ -65,7 +67,30 @@ this repository), linked from the page footer.
   and FIFOs, a tty line discipline (canonical mode, echo, ^C/^Z/^\\, job control,
   termios, window size), sessions and process groups, signals with handlers,
   `wait*`, credentials and permission checks (setuid `busybox.suid`/`sudo`),
-  `mmap`, timers, `poll`/`select`, a loopback interface (ifconfig/route, ping).
+  `mmap`, timers, `poll`/`select`.
+- **A real IPv4 stack** (`web/kernel/inet.js`, `tcp.js`, `net.js`). Both `lo`
+  and the `eth0` NIC move frames: ARP, IPv4 with fragmentation and
+  reassembly, ICMP (echo, errors, ping sockets), UDP, TCP, raw IP sockets
+  and AF_PACKET sockets. Routing uses a longest-prefix table with connected
+  routes, and the usual ioctls, sysctls, `/proc/net/*` and
+  `/sys/class/net/*` are there. TCP does window scaling, MSS, RFC 6298
+  retransmission, fast retransmit, slow start and congestion avoidance,
+  Nagle, zero-window probing, half-close and TIME_WAIT. Tiny Core's own boot
+  runs unchanged: `dhcp.sh` starts BusyBox `udhcpc` on `eth0`, which leases
+  an address over raw packet sockets and runs `default.script` to configure
+  the interface, the default route and `/etc/resolv.conf`.
+- **What eth0 is plugged into** (`web/net/`). By default every NaNite tab on
+  the same origin joins one Ethernet segment over a `BroadcastChannel`. One
+  tab, picked with a Web Lock, also runs the LAN's virtual gateway
+  `10.0.2.2`, much like QEMU's user networking. The gateway hands out
+  `10.0.2.0/24` leases over DHCP and answers ping. It serves DNS for
+  `gateway.lan` and for each machine's DHCP hostname (`<host>.lan`), and it
+  answers NTP. It has no uplink, so it reports destinations outside the LAN
+  as unreachable, as a router would.
+  `?net=wss://…` connects `eth0` to an Ethernet-over-WebSocket relay instead
+  (one frame per binary message, as websockproxy-style relays use), which
+  can give real internet access; that relay's network then provides DHCP.
+  `?net=none` removes the NIC.
 
 ## Build
 
@@ -83,14 +108,26 @@ cd web && npm install && python -m http.server 8642
 ```
 
 Open <http://localhost:8642>. Boot parameters can be passed as
-`?cmdline=...` (e.g. `?cmdline=loglevel=3 superuser`).
+`?cmdline=...` (e.g. `?cmdline=loglevel=3 superuser`), and the network with
+`?net=lan` (default), `?net=<name>` (a separate LAN), `?net=none` or
+`?net=wss://relay.example/`. Open two tabs to get two machines on one LAN:
+`ping`, `nc`, `wget`, `telnet`, `tftp`, `ntpd` and `udhcpd` work between
+them.
 
-Tests in Node: `node web/test/run.mjs --script-file web/test/sweep1.txt`.
+Tests in Node: `node web/test/run.mjs --script-file web/test/sweep1.txt`
+(add `--net` for an `eth0` with the gateway). For two machines:
+`node web/test/net.mjs web/test/net-a.txt web/test/net-b.txt`.
 
 ## Known differences from a real machine
 
-- **No network card.** Only `lo` exists; DNS and outside addresses fail as they
-  do on an offline Tiny Core, so `tce-load -w` cannot download extensions.
+- **Network: IPv4 only, LAN only by default.** AF_INET6 sockets fail with
+  `EAFNOSUPPORT`, as with `ipv6.disable=1`. Without a relay, the LAN has no
+  route to the internet, so `tce-load -w` cannot download extensions. Not
+  implemented: IP forwarding/netfilter, TCP SACK, timestamps, urgent data
+  and keepalive probes (`SO_KEEPALIVE` is accepted), multicast routing, and
+  netlink, which BusyBox here does not use. Every tab boots as `nanite`, so
+  DNS on the LAN sees the same name from each; set a hostname and restart
+  `udhcpc` to tell machines apart.
 - **No disks or persistence.** Reloading the page is a reboot; `filetool.sh`
   has no backup device.
 - **Non-BusyBox programs are reimplementations.** `sudo` (1.7.8p1 behaviour,

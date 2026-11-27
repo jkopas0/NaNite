@@ -52,11 +52,13 @@ jobs:
       - name: Smoke test (boot to a shell prompt in Node)
         working-directory: web
         run: |
-          printf 'uname -a\nid\n' > /tmp/smoke.txt
-          node test/run.mjs --script-file /tmp/smoke.txt --timeout 20000 --delay 1000 > /tmp/boot.log 2>&1 || true
+          printf 'uname -a\nid\nsleep 2\nifconfig eth0\nping -c 1 gateway\n' > /tmp/smoke.txt
+          node test/run.mjs --net --script-file /tmp/smoke.txt --timeout 25000 --delay 1000 > /tmp/boot.log 2>&1 || true
           cat /tmp/boot.log
           grep -q 'Linux nanite 6.18.35-tinycore' /tmp/boot.log
           grep -q 'uid=1001(user)' /tmp/boot.log
+          grep -q 'inet addr:10\.0\.2\.' /tmp/boot.log
+          grep -q 'bytes from 10\.0\.2\.2' /tmp/boot.log
 
       - name: Stage site (web + licenses + GPL corresponding source)
         run: bash scripts/stage-site.sh "$GITHUB_WORKSPACE/_site"

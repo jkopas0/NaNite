@@ -183,14 +183,14 @@ function plant(files) {
   }
 }
 
-// The training finale's "incident console": a question-and-answer service on
+// The training finale's console: a question-and-answer service on
 // a UDP port of the training machine, answered from JS (k.udpServices).
 // config: { port, ip, time, evidence } (the answers, and where the evidence is)
 function ctfConsole(config) {
   const state = { greeted: false, stage: 0 };
   const Q = [
-    'Q1: From which IP address did the intruder log in?',
-    'Q2: At what time (HH:MM) did they log in?',
+    'Q1: Which IP address guessed passwords and then logged in?',
+    'Q2: At what time (HH:MM) did it log in?',
   ];
   // "3:07", "03:07" and "03:07:42" all say the same minute
   const hhmm = (a) => { const m = a.match(/(\d{1,2}):(\d{2})/); return m ? `${m[1].padStart(2, '0')}:${m[2]}` : ''; };
@@ -207,7 +207,7 @@ function ctfConsole(config) {
     const ask = state.stage < Q.length ? Q[state.stage] : done;
     let reply;
     if (first || !text || text === 'help') {
-      reply = 'STATION INCIDENT CONSOLE\nAnswer the questions to release the evidence. Send one answer per line.\n' + ask;
+      reply = 'TRAINING CONSOLE\nAnswer the questions to learn where the second half is. Send one answer per line.\n' + ask;
     } else if (state.stage >= Q.length) {
       reply = done;
     } else if (ok[state.stage](text)) {

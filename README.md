@@ -47,7 +47,7 @@ this repository), linked from the page footer.
 | `web/kernel/` | the JS kernel: processes, scheduler, signals, VFS, tty, procfs/sysfs, TCP/IP stack and sockets |
 | `web/net/` | what eth0 plugs into: the browser LAN, a WebSocket relay link, and the LAN's virtual gateway |
 | `web/index.html`, `web/worker.js` | xterm.js terminal; the kernel runs in a module Worker |
-| `web/campaign.js` | Training mode: a map of branching quest paths for Linux newcomers on a separate `training` machine, judged by results (screen output, cwd, files), ending in a capture-the-flag investigation |
+| `web/campaign.js` | Training mode: a map of branching quest paths for Linux newcomers on a separate `training` machine, judged by results (screen output, cwd, files), ending in a capture-the-flag finale |
 | `web/test/run.mjs` | boots the same kernel in Node, for scripted tests |
 | `web/test/net.mjs` | boots several machines on one Ethernet segment, for network tests |
 

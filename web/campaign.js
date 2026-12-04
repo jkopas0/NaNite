@@ -21,10 +21,10 @@
 const KEY = 'nanite-training-v4';
 const PAGERS = ['less', 'more', 'most'];
 const EDITORS = ['vi', 'vim', 'nano', 'ed', 'emacs'];
-const STATION = '/var/lib/station';
-// the finale's case (see finaleFiles)
+const LOGS = '/var/lib/training/logs';
+// the finale's files (see finaleFiles)
 const STASH = '/var/tmp/.m';
-const AUTHLOG = '/var/log/station/auth.log';
+const AUTHLOG = '/var/log/training/auth.log';
 const CONSOLE_PORT = 31337;
 
 const CHAPTERS = [
@@ -43,74 +43,72 @@ const CHAPTERS = [
     blurb: 'Page through long output and survive the vi editor.' },
   { id: 'run', title: 'Running the machine', icon: 'cpu', row: 3, col: 1, requires: ['make'],
     blurb: 'Processes, Ctrl+C, root, and your first script.' },
-  { id: 'vault', title: "Ada's vault", icon: 'key', row: 3, col: 2, requires: ['power', 'make'],
-    blurb: 'Track down the access code Ada hid on this machine.' },
+  { id: 'vault', title: 'Search the logs', icon: 'key', row: 3, col: 2, requires: ['power', 'make'],
+    blurb: 'Search a directory of logs for one line and save what it holds.' },
   { id: 'ctf', title: 'Capture the flag', icon: 'flag', row: 4, col: 1, requires: ['edit', 'run', 'vault', 'net'],
-    blurb: 'The finale: someone broke in after Ada left. Investigate and recover the flag they took.' },
+    blurb: 'The finale: use everything so far to find the two halves of a flag and join them.' },
 ];
 
 const QUESTS = [
   // --- hello (basic: the command is shown, the quest can be skipped) -------
   { ch: 'hello', id: 'whoami', title: 'Say hello',
-    story: 'The big box is a terminal. Instead of clicking, you type a command and press Enter, and the machine answers. Every quest here checks itself: just do it in the terminal.',
+    intro: 'The big box is a terminal. Instead of clicking, you type a command and press Enter, and the machine answers. Every quest here checks itself: just do it in the terminal.',
     goal: 'Ask the machine who you are.', try: 'whoami',
     hint: 'Click in the terminal, type `whoami` and press Enter.',
     learn: 'A command is a word you type and run with Enter. `whoami` printed your user name: **user**.',
     // results: your user name on a line of its own, or id's "uid=1001(user)"
     check: (s) => s.line(s.user) || s.saw(new RegExp(`uid=\\d+\\(${reEsc(s.user)}\\)`)) },
   { ch: 'hello', id: 'pwd', title: 'Where am I?',
-    story: 'The terminal is always "standing" in one folder, called the working directory. Linux calls folders directories.',
+    intro: 'The terminal is always "standing" in one folder, called the working directory. Linux calls folders directories.',
     goal: 'Print the directory you are in.', try: 'pwd',
     hint: '`pwd` stands for "print working directory".',
     learn: 'You are in `/home/user`, your home directory. Paths start at `/`, the top of everything, and each `/` goes one directory deeper. `~` is a shortcut for your home.',
     check: (s) => s.line(s.cwd) || s.line(s.home) },
   { ch: 'hello', id: 'ls', title: 'Look around',
-    story: 'Someone left something in your home directory.',
     goal: 'List the files in this directory.', try: 'ls',
     hint: '`ls` is short for "list".',
     learn: '`ls` lists what is in the current directory. There is a file called `welcome.txt`.',
     check: (s) => s.saw(/(^|[\s/])welcome\.txt(\s|$)/) },
   { ch: 'hello', id: 'cat-welcome', title: 'A note for you',
-    story: 'Text files can be printed straight into the terminal.',
+    intro: 'Text files can be printed straight into the terminal.',
     goal: 'Read `welcome.txt`.', try: 'cat welcome.txt',
     hint: 'Type `cat` followed by a space and the file name. Tip: type `cat wel` and press Tab, and the terminal completes the name for you.',
     learn: '`cat` prints a file. Most commands take arguments: extra words after the command that say what to work on.',
     paths: ['~/welcome.txt'], check: (s) => s.shown('~/welcome.txt') },
   { ch: 'hello', id: 'ls-a', title: 'Hidden things',
-    story: 'Ada mentioned files that start with a dot. Plain `ls` skips them.',
+    intro: 'Files whose names start with a dot are hidden. Plain `ls` skips them.',
     goal: 'List all files, hidden ones included.', try: 'ls -a',
     hint: 'Options change how a command behaves. They start with a dash: `ls -a` means "ls, all files".',
-    learn: 'Options like `-a` start with a dash. Files whose names start with `.` are hidden; they usually hold settings. You found `.ada_note`.',
-    check: (s) => s.saw(/(^|[\s/])\.ada_note(\s|$)/) },
-  { ch: 'hello', id: 'cat-note', title: "Ada's note",
-    story: 'Hidden or not, a file is a file.',
-    goal: 'Read `.ada_note`.', try: 'cat .ada_note',
+    learn: 'Options like `-a` start with a dash. Files whose names start with `.` are hidden; they usually hold settings. There is one called `.note`.',
+    check: (s) => s.saw(/(^|[\s/])\.note(\s|$)/) },
+  { ch: 'hello', id: 'cat-note', title: 'The hidden note',
+    intro: 'Hidden or not, a file is a file.',
+    goal: 'Read `.note`.', try: 'cat .note',
     hint: 'Same as before: `cat` and the file name, dot included.',
-    learn: 'Ada says the code is somewhere under `/var/lib/station`. First you need to learn to move around.',
-    paths: ['~/.ada_note'], check: (s) => s.shown('~/.ada_note') },
+    learn: 'Hidden files are read like any other. Next: moving around.',
+    paths: ['~/.note'], check: (s) => s.shown('~/.note') },
 
   // --- finding your way (basic) --------------------------------------------
   { ch: 'around', id: 'cd-etc', title: 'Into the settings',
-    story: 'The `/etc` directory holds the system\'s settings, as plain text files.',
+    intro: 'The `/etc` directory holds the system\'s settings, as plain text files.',
     goal: 'Change into the `/etc` directory.', try: 'cd /etc',
     hint: '`cd` means "change directory". Watch the prompt: it shows where you are.',
     learn: '`cd /etc` moved you. A path that starts with `/` is absolute: it works from anywhere. The prompt now ends in `/etc$`.',
     check: (s) => s.cwd === '/etc' && s.cwd0 !== '/etc' },
   { ch: 'around', id: 'hostname', title: "The machine's name",
-    story: 'Now that you are in `/etc`, you can name files in it directly.',
+    intro: 'Now that you are in `/etc`, you can name files in it directly.',
     goal: 'Read the file `hostname` in `/etc`.', try: 'cat hostname',
     hint: 'Because you are in `/etc`, `cat hostname` is enough. From anywhere else you would type `cat /etc/hostname`.',
     learn: 'A path without a leading `/` is relative: it starts from where you are. This practice machine is called `training`, which is also in your prompt.',
     check: (s) => s.line(s.host) },
   { ch: 'around', id: 'cd-up', title: 'One level up',
-    story: 'Every directory has a parent, the one that contains it. Its nickname is `..`.',
+    intro: 'Every directory has a parent, the one that contains it. Its nickname is `..`.',
     goal: 'Go up to the parent directory.', try: 'cd ..',
     hint: 'Type `cd ..` (two dots) and look at the prompt.',
     learn: '`..` means "the directory above". From `/etc` that is `/`, the root of the whole system. A single `.` means "here".',
     // result: standing in the parent of where the quest began
     check: (s) => s.cwd0 !== '/' ? s.cwd === (s.cwd0.replace(/\/[^/]+\/?$/, '') || '/') : s.ran('cd', /\.\./) },
   { ch: 'around', id: 'cd-home', title: 'Home again',
-    story: 'Wherever you wander, there is always a quick way back.',
     goal: 'Go back to your home directory.', try: 'cd',
     hint: '`cd` on its own takes you home. `cd ~` does the same.',
     learn: '`cd` with no argument goes home. The prompt shows `~` again.',
@@ -120,7 +118,6 @@ const QUESTS = [
   // hint and the full command is behind "Show the answer".
   // --- making things -------------------------------------------------------
   { ch: 'make', id: 'mkdir', title: 'A place for your work',
-    story: 'Time to make something of your own, starting with a directory of your own.',
     goal: 'Create a directory called `projects` in your home.', try: 'mkdir projects',
     hint: 'The command is `mkdir`, short for "make directory". Give it the new name.',
     learn: '`mkdir` made a new directory. Linux names are case-sensitive: `projects` and `Projects` are different.',
@@ -137,7 +134,7 @@ const QUESTS = [
     learn: '`touch` made an empty file. Check with `ls`.',
     paths: ['~/projects/notes.txt'], check: (s) => s.files['~/projects/notes.txt']?.type === 'file' && s.changed('~/projects/notes.txt') },
   { ch: 'make', id: 'redirect', title: 'Write it down',
-    story: 'Any command that prints to the screen can print into a file instead.',
+    intro: 'Any command that prints to the screen can print into a file instead.',
     goal: 'Put a line of text of your choice into `notes.txt`, replacing whatever is in it.', try: 'echo "Day 1: I learned the basics" > notes.txt',
     hint: '`echo` prints the text you give it. Put `>` and a file name after it to send that text into the file.',
     learn: '`>` sends output into a file and replaces what was there. Careful: it does not ask first.',
@@ -184,20 +181,20 @@ const QUESTS = [
 
   // --- power tools ---------------------------------------------------------
   { ch: 'power', id: 'help', title: 'Ask for help',
-    story: 'Nobody remembers every option. Commands can describe themselves.',
+    intro: 'Commands can describe their own options.',
     goal: 'Get the list-files command to describe its own options.', try: 'ls --help',
     hint: 'Almost every command understands the option `--help`.',
     learn: '`--help` lists a command\'s options. Every command here is part of BusyBox; `busybox --help` lists them all.',
     check: (s) => s.saw(/Usage: ls\b/) },
   { ch: 'power', id: 'grep', title: 'Search inside files',
-    story: '`/etc/passwd` lists every account on the system, one per line.',
+    intro: '`/etc/passwd` lists every account on the system, one per line.',
     goal: 'Show only the line about your account in `/etc/passwd`.', try: 'grep user /etc/passwd',
     hint: '`grep` prints only the lines of a file that contain a word: the word first, then the file.',
     learn: '`grep` finds lines that match. The fields are separated by `:`: name, password placeholder, user number, group, comment, home and shell.',
     // result: your account's line, and not the whole file (root's line is the first one)
     check: (s) => s.block([new RegExp(`^${reEsc(s.user)}:[^:]*:\\d+:`)], [/^root:[^:]*:0:/]) },
   { ch: 'power', id: 'pipe', title: 'Connect commands',
-    story: 'The output of one command can be fed straight into another.',
+    intro: 'The output of one command can be fed straight into another.',
     goal: 'Count how many programs are in `/bin`, without counting by hand.', try: 'ls /bin | wc -l',
     hint: '`wc -l` counts lines. The `|` key (a pipe) sends one command\'s output into the next.',
     learn: 'Pipes let small commands work together. That is the core idea of the Linux command line.',
@@ -207,7 +204,6 @@ const QUESTS = [
       return !!n && s.out.some(l => /^\s*\d+\s*$/.test(l) && [n, n + 1].includes(Number(l)));
     } },
   { ch: 'power', id: 'find', title: 'Find files by name',
-    story: 'Searching inside files is one thing. Sometimes you need the files themselves.',
     goal: 'List every file under `/etc` whose name ends in `.conf`.', try: 'find /etc -name "*.conf"',
     hint: '`find` takes where to look, then a test such as `-name`. A `*` in the name matches anything.',
     learn: '`find` walks through directories and prints the paths that match. `*` is a wildcard: `*.conf` means "anything ending in .conf".',
@@ -222,7 +218,7 @@ const QUESTS = [
 
   // --- network -------------------------------------------------------------
   { ch: 'net', id: 'ifconfig', title: 'Your address',
-    story: 'This practice machine has a network card, `eth0`, plugged into a small network of its own.',
+    intro: 'This practice machine has a network card, `eth0`, plugged into a small network of its own.',
     goal: "Find this machine's IP address.", try: 'ifconfig eth0',
     hint: '`ifconfig` shows the network interfaces. Look for `inet addr`.',
     learn: '`inet addr` is this machine\'s IP address, something like `10.0.2.15`. A router handed it out when the machine booted (that is DHCP).',
@@ -238,7 +234,6 @@ const QUESTS = [
     learn: 'Each reply shows how long the round trip took. `ping` is the first thing to try when the network seems broken.',
     check: (s) => s.out.filter(l => /bytes from (10\.0\.2\.2|gateway)\b/.test(l)).length >= 3 },
   { ch: 'net', id: 'dns', title: 'Names and numbers',
-    story: 'You reached the gateway by name. Something turned that name into an address.',
     goal: 'Ask the name server which address the name `gateway` has.', try: 'nslookup gateway',
     hint: '`nslookup` asks a DNS server about a name.',
     learn: 'DNS turns names into addresses. `cat /etc/resolv.conf` shows which server this machine asks.',
@@ -247,14 +242,14 @@ const QUESTS = [
 
   // --- editing -------------------------------------------------------------
   { ch: 'edit', id: 'less', title: 'Long reads',
-    story: 'Some output is far longer than the screen, and scrolls straight past.',
+    intro: 'Some output is far longer than the screen, and scrolls straight past.',
     goal: 'Page through a long listing of `/bin` one screen at a time, then get back to the prompt.', try: 'ls -l /bin | less',
     hint: 'Pipe the listing into `less`. Space goes down a page, `b` goes back, `/word` searches and `q` quits.',
     learn: 'Pipe anything into `less` to read it at your own pace. Press `q` to get back to the prompt.',
     // what is being judged here is paging itself: a pager ran, and was left again
     check: (s, mem) => { const on = s.procs.some(p => PAGERS.includes(p)); if (on) mem.saw = true; return mem.saw && !on; } },
   { ch: 'edit', id: 'vi-write', title: 'Write with vi',
-    story: 'One text editor is on nearly every Linux system: vi. It has modes: in normal mode keys are commands, in insert mode they type text.',
+    intro: 'One text editor is on nearly every Linux system: vi. It has modes: in normal mode keys are commands, in insert mode they type text.',
     goal: 'Write a new line into `poem.txt` with vi, save it, and leave the editor.', try: 'vi poem.txt',
     hint: 'Open the file with `vi` and its name. Press `i` to insert and type. Press Esc, then type `:wq` and Enter to write and quit.',
     learn: '`i` inserts, Esc returns to normal mode, `:w` writes and `:q` quits. Together, `:wq`.',
@@ -266,7 +261,6 @@ const QUESTS = [
       return mem.saw && !on && ['~/poem.txt', '~/projects/poem.txt'].some(p => s.changed(p) && s.files[p].text?.trim());
     } },
   { ch: 'edit', id: 'vi-escape', title: 'Escape from vi',
-    story: 'Everyone gets stuck in vi once. Here is the escape hatch.',
     goal: 'Open `poem.txt` in vi, change something, and leave without saving the change.', try: 'vi poem.txt',
     hint: 'Make any change, press Esc, then type `:q!` and Enter. The `!` means "quit anyway, throw my changes away".',
     learn: '`:q!` quits without saving. Your poem is unchanged; check with `cat poem.txt`.',
@@ -278,16 +272,15 @@ const QUESTS = [
       return mem.saw && !on && poems.length > 0 && poems.every(p => s.files[p]?.text === s.f0[p].text);
     } },
 
-  // --- the vault -----------------------------------------------------------
-  { ch: 'vault', id: 'station', title: 'The station',
-    story: `Ada's note pointed at \`${STATION}\`. Time to look.`,
-    goal: `See what is inside the station's \`logs\` directory.`, try: `ls ${STATION}/logs`,
+  // --- search the logs -----------------------------------------------------
+  { ch: 'vault', id: 'logs', title: 'The logs',
+    goal: `See what is inside \`${LOGS}\`.`, try: `ls ${LOGS}`,
     hint: 'Listing works on any directory, not just the one you are in: give it the full path.',
     learn: 'Two dozen logs, one per day. Reading each one would take a while.',
     check: (s) => s.saw('day-01.log') && s.saw('day-24.log') },
   { ch: 'vault', id: 'hunt', title: 'The hunt',
-    story: 'Somewhere in those logs is a line with the words ACCESS CODE. Reading them one by one would take all day.',
-    goal: 'Find the line with the access code, searching every log at once.', try: `grep -r "ACCESS CODE" ${STATION}`,
+    intro: 'One line in those logs holds the words ACCESS CODE.',
+    goal: 'Find the line with the access code, searching every log at once.', try: `grep -r "ACCESS CODE" ${LOGS}`,
     hint: 'The search-inside-files command can search a whole directory with `-r`. Put words with spaces in quotes.',
     learn: '`-r` means recursive: into every directory below. The line printed shows the file name and the code.',
     parTime: 90, check: (s, mem, st) => s.saw(st.code) },
@@ -301,13 +294,13 @@ const QUESTS = [
 
   // --- running the machine -------------------------------------------------
   { ch: 'run', id: 'ps', title: "What's running?",
-    story: 'Every running program is a process, with a number called its PID.',
+    intro: 'Every running program is a process, with a number called its PID.',
     goal: 'List the processes running in your session.', try: 'ps',
     hint: 'The command is two letters: `ps`, for "process status".',
     learn: '`ps` lists processes. Even this small system is running a dozen of them.',
     check: (s) => s.saw(/^\s*PID\s+\S/) },
   { ch: 'run', id: 'interrupt', title: 'Stop!',
-    story: 'Sometimes a program takes too long, or never ends.',
+    intro: 'Sometimes a program takes too long, or never ends.',
     goal: 'Start a command that waits for five minutes, then stop it before it finishes.', try: 'sleep 300',
     hint: '`sleep` waits for a number of seconds. While it waits, hold Ctrl and press C (the ^C key on a phone).',
     learn: 'Ctrl+C interrupts the program in front of you. Ctrl+Z pauses it instead; `fg` brings it back.',
@@ -318,13 +311,13 @@ const QUESTS = [
       return !!mem.since && !on && Date.now() - mem.since < 280000;
     } },
   { ch: 'run', id: 'sudo', title: 'Superuser',
-    story: 'Some things only the administrator, called root, may do.',
+    intro: 'Some things only the administrator, called root, may do.',
     goal: 'Ask the machine who you are, but as root.', try: 'sudo whoami',
     hint: 'Put `sudo` in front of a command to run it as root.',
     learn: '`sudo` runs one command as root. Root can change or delete anything, so use it only when a command needs it.',
     check: (s) => s.line('root') || s.saw(/\buid=0\(root\)/) },
   { ch: 'run', id: 'script', title: 'Your first script',
-    story: 'A script is a text file full of commands. To run it like a program, it must be marked executable.',
+    intro: 'A script is a text file full of commands. To run it like a program, it must be marked executable.',
     goal: 'Create `hello.sh` in `~/projects` holding a command that prints a greeting, and make it executable.',
     try: "echo 'echo Hello from my script' > hello.sh && chmod +x hello.sh",
     hint: 'Write the file like you wrote `notes.txt`; its text is itself an `echo` command. Then `chmod +x` adds the execute permission.',
@@ -346,22 +339,22 @@ const QUESTS = [
   // --- capture the flag (the finale) ---------------------------------------
   // Every answer comes from the machine itself; finaleCase() makes a new case
   // for each run. Paths here are spelled out because the files are planted.
-  { ch: 'ctf', id: 'ctf-find', title: 'Uninvited guest',
-    story: 'Ada\'s code was not the last secret on this machine. After she left, someone else got in, and left things behind. Whoever it was, every file they made belongs to user number 1337: an account that does not exist here.',
+  { ch: 'ctf', id: 'ctf-find', title: 'Find by owner',
+    intro: 'Some files on this machine belong to user number 1337, an account that does not exist here.',
     goal: 'Find every file on the system that belongs to user number 1337.', try: 'find / -user 1337 2>/dev/null',
     hint: 'The tool that searches by name can also search by owner, and takes a user number. Searching all of `/` prints errors for places you may not look; `2>/dev/null` throws those away.',
-    learn: 'Searching by owner turned up a hidden directory, `/var/tmp/.m`. Looking for files an unknown account owns is a standard first move when investigating a break-in.',
+    learn: 'Searching by owner turned up a hidden directory, `/var/tmp/.m`. Looking for files an unknown account owns is a standard first step in an investigation.',
     par: 1, parTime: 150,
     check: (s) => s.block([/(^|[\s/])todo\.txt(\s|$)/, /(^|[\s/])payload\.bin(\s|$)/]) },
-  { ch: 'ctf', id: 'ctf-notes', title: 'Their notes',
-    goal: 'Read everything the intruder left in that directory, hidden files included.',
+  { ch: 'ctf', id: 'ctf-notes', title: 'Read the notes',
+    goal: 'Read every text file in that directory, hidden files included.',
     try: `ls -la ${STASH} && cat ${STASH}/todo.txt ${STASH}/.ash_history`,
     hint: 'List the directory with hidden files showing, then print the text files. One of them is a shell history, like your own `~/.ash_history`. (Leave `payload.bin` for later: it is not text.)',
-    learn: 'A to-do list and a shell history: together they say what was done and where the rest is. Shell histories are among the first things investigators read.',
+    learn: 'A to-do list and a shell history: together they say what was done and where the rest is.',
     paths: [`${STASH}/todo.txt`, `${STASH}/.ash_history`], par: 3, parTime: 180,
     check: (s) => s.shown(`${STASH}/todo.txt`) && s.shown(`${STASH}/.ash_history`) },
-  { ch: 'ctf', id: 'ctf-perm', title: 'Locked box',
-    story: 'The history shows the first half went into your own home, in `~/.cache/.m`, and that the directory\'s permissions were changed afterwards.',
+  { ch: 'ctf', id: 'ctf-perm', title: 'Locked directory',
+    intro: 'The history shows the first half went into your own home, in `~/.cache/.m`, and that the directory\'s permissions were changed afterwards.',
     goal: 'Read the README inside `~/.cache/.m`.', try: 'chmod u+x ~/.cache/.m && cat ~/.cache/.m/README',
     hint: 'Look at the directory\'s own permissions with `ls -ld`. On a directory, `r` lets you list the names in it and `x` lets you open what is inside. You own it, so `chmod` works without sudo.',
     learn: 'On a directory, `x` is what lets you reach the files inside; without it even readable files are out of reach. `chmod 600` took it away, `chmod u+x` gave it back.',
@@ -369,33 +362,33 @@ const QUESTS = [
     check: (s) => s.shown('~/.cache/.m/README') },
   { ch: 'ctf', id: 'ctf-rot', title: 'Scrambled',
     goal: 'Unscramble `half1.txt` to get the first half of the flag.', try: 'tr \'A-Za-z\' \'N-ZA-Mn-za-m\' < ~/.cache/.m/half1.txt',
-    hint: 'Their shell history shows exactly how it was scrambled. That scramble, ROT13, undoes itself: run the same thing again.',
+    hint: 'The shell history shows exactly how it was scrambled. That scramble, ROT13, undoes itself: run the same thing again.',
     learn: 'ROT13 moves every letter 13 places along the alphabet, so doing it twice gives the original. It hides text from a glance, not from anyone who tries. CTF flags usually look like `FLAG{...}`.',
     par: 2, parTime: 150,
     check: (s, mem, st) => s.saw(`FLAG{${finaleCase(st.code).p1}`) },
-  { ch: 'ctf', id: 'ctf-console', title: 'Knock knock',
-    story: `The to-do list mentions a console on UDP port ${CONSOLE_PORT} of this machine. UDP sets up no connection: you send a message and a reply may come back.`,
+  { ch: 'ctf', id: 'ctf-console', title: 'The console',
+    intro: `The to-do list mentions a console on UDP port ${CONSOLE_PORT} of this machine. UDP sets up no connection: you send a message and a reply may come back.`,
     goal: 'Talk to the console and find out what it wants.', try: `nc -u 127.0.0.1 ${CONSOLE_PORT}`,
     hint: `\`nc\` sends what you type to a network service and prints what comes back; \`-u\` makes it use UDP. Point it at this machine, \`127.0.0.1\`, and the port. Then type \`help\` and press Enter. Ctrl+C leaves \`nc\`.`,
-    learn: 'The console asks two questions about the break-in before it says where the rest of the flag is. Keep `nc` open, or start it again later: the console remembers your progress.',
+    learn: 'The console asks two questions about the login log before it says where the rest of the flag is. Keep `nc` open, or start it again later: the console remembers your progress.',
     par: 1, parTime: 120,
     check: (s) => !!s.ctf?.greeted },
   { ch: 'ctf', id: 'ctf-ip', title: 'Who got in?',
-    story: `The intruder never got around to wiping \`${AUTHLOG}\`. It holds every login attempt that day, failed or not.`,
-    goal: 'Find the address the intruder logged in from, and give it to the console.',
+    intro: `\`${AUTHLOG}\` holds every login attempt of one day, failed or not.`,
+    goal: 'Find the address that guessed passwords and then logged in, and give it to the console.',
     try: `grep Failed ${AUTHLOG} | grep -o 'from [0-9.]*' | sort | uniq -c | sort -n; grep Accepted ${AUTHLOG}`,
-    hint: 'Lines say `Failed password` or `Accepted password`, then `from` and an address. An intruder guessing passwords fails many times before one works. `grep -o \'from [0-9.]*\'` cuts out just the addresses, and `sort | uniq -c` counts them. Then check which of the busy addresses also got an Accepted line.',
-    learn: 'Counting failures per address finds password guessing; an Accepted line from one of those addresses is the break-in. Not every busy address got in: one of them never did.',
+    hint: 'Lines say `Failed password` or `Accepted password`, then `from` and an address. Someone guessing passwords fails many times before one works. `grep -o \'from [0-9.]*\'` cuts out just the addresses, and `sort | uniq -c` counts them. Then check which of the busy addresses also got an Accepted line.',
+    learn: 'Counting failures per address finds password guessing; an Accepted line from one of those addresses means a guess worked. Not every busy address got in: one of them never did.',
     par: 4, parTime: 300,
     check: (s) => (s.ctf?.stage || 0) >= 1 },
   { ch: 'ctf', id: 'ctf-time', title: 'When?',
-    goal: 'Tell the console at what time (HH:MM) the intruder logged in.', try: `grep Accepted ${AUTHLOG} | grep 203.0.113.`,
+    goal: 'Tell the console at what time (HH:MM) that address logged in.', try: `grep Accepted ${AUTHLOG} | grep 203.0.113.`,
     hint: 'Search the log for the successful login from the address you found. The time is near the start of the line.',
     learn: 'Correct, and the console has pointed at `payload.bin`. Times in logs let investigators line up what happened, and in what order.',
     par: 2, parTime: 150,
     check: (s) => (s.ctf?.stage || 0) >= 2 },
   { ch: 'ctf', id: 'ctf-strings', title: 'Needle in a binary',
-    story: '`payload.bin` is not a text file: printing it would fill the screen with junk.',
+    intro: '`payload.bin` is not a text file: printing it would fill the screen with junk.',
     goal: 'Pull the second half of the flag out of `payload.bin`.', try: `strings ${STASH}/payload.bin`,
     hint: '`strings` prints only the runs of readable text inside any file.',
     learn: '`strings` is how you peek into programs, memory dumps and other files that were never meant to be read.',
@@ -404,42 +397,34 @@ const QUESTS = [
   { ch: 'ctf', id: 'ctf-flag', title: 'Capture the flag',
     goal: 'Put the whole flag, both halves joined, into a file called `flag.txt` in your home.', try: "echo 'FLAG{...}' > ~/flag.txt",
     hint: 'The first half ends where the second begins: join them with nothing in between. Write the file the way you wrote `answer.txt`.',
-    learn: 'Flag captured. With nothing but the command line you found an intruder\'s files, read their notes, fixed permissions, decoded text, questioned a network service, worked through a log and searched a binary.',
+    learn: 'Flag captured. With nothing but the command line you found files by owner, read notes, fixed permissions, decoded text, questioned a network service, worked through a log and searched a binary.',
     paths: ['~/flag.txt'], par: 1, parTime: 120,
     check: (s, mem, st) => s.changed('~/flag.txt') && (s.files['~/flag.txt']?.text || '').includes(finaleCase(st.code).flag),
     nudge: (s) => s.files['~/flag.txt']?.text?.trim() ? '`flag.txt` does not hold the whole flag yet. It starts `FLAG{` and ends with `}`, with both halves in between.' : '' },
 ];
-// --- the story's files, per path -----------------------------------------------
+// --- files planted per path ----------------------------------------------------
 // Each run of a path starts on a freshly booted machine, and gets only the
-// files its own story needs: nothing from another path is lying around.
-function adaNotes() {
+// files its own quests need: nothing from another path is lying around.
+function helloFiles() {
   return [
     { path: '~/welcome.txt', owner: 'user', text:
-`Welcome aboard, operator.
+`Welcome to the training machine.
 
-I'm Ada. I ran this machine before you. Before I left, I hid the
-station's access code somewhere on this system. Find it, and the
-machine is yours.
-
-My next note is hidden. Good operators look at everything,
-including files whose names start with a dot.
+This file was printed with cat. There is also a hidden
+file in this directory: its name starts with a dot.
 ` },
-    { path: '~/.ada_note', owner: 'user', text:
-`You found a hidden file. Nice.
+    { path: '~/.note', owner: 'user', text:
+`This is a hidden file.
 
-The access code is in one of the logs under ${STATION}.
-There are a lot of them. Don't read them one by one:
-learn to search.
-
--- Ada
+ls skips names that start with a dot; ls -a shows them.
 ` },
   ];
 }
-function stationLogs(code) {
+function logFiles(code) {
   const pick = (arr, i) => arr[i % arr.length];
-  const events = ['reactor nominal', 'dock 2 sealed', 'coffee machine offline', 'antenna realigned', 'night shift handover',
-    'backup completed', 'cargo scan: 14 crates', 'solar array at 97%', 'airlock cycle ok', 'telemetry uplink ok',
-    'filter replaced', 'ping from relay: 42 ms'];
+  const events = ['cron: daily jobs done', 'disk check ok', 'dhcp lease renewed', 'ntp: clock synced', 'user session opened',
+    'backup completed', 'package cache cleaned', 'disk usage at 61%', 'service restarted: httpd', 'log rotated',
+    'kernel: link up on eth0', 'ping to gateway: 2 ms'];
   const hide = 7 + (parseInt(code.slice(3, 5), 16) % 17);
   const files = [];
   for (let d = 1; d <= 24; d++) {
@@ -448,23 +433,22 @@ function stationLogs(code) {
       lines.push(`2026-03-${String(d).padStart(2, '0')} ${String(2 + h * 4).padStart(2, '0')}:00 ${pick(events, d * 7 + h * 5)}`);
       if (d === hide && h === 3) lines.push(`2026-03-${String(d).padStart(2, '0')} 13:37 ACCESS CODE: ${code}`);
     }
-    files.push({ path: `${STATION}/logs/day-${String(d).padStart(2, '0')}.log`, text: lines.join('\n') + '\n', owner: 'root' });
+    files.push({ path: `${LOGS}/day-${String(d).padStart(2, '0')}.log`, text: lines.join('\n') + '\n', owner: 'root' });
   }
-  files.push({ path: `${STATION}/README`, owner: 'root', text: 'Station logs, one file per day. -- Ada\n' });
   return files;
 }
 // what a path's run starts with: { files, console } (console: the finale's UDP service)
 function pathSetup(id, code) {
   switch (id) {
-    case 'hello': return { files: adaNotes() };
+    case 'hello': return { files: helloFiles() };
     case 'run': return { files: [{ path: '~/projects', owner: 'user', dir: true, mode: 0o755 }] };
-    case 'vault': return { files: stationLogs(code) };
+    case 'vault': return { files: logFiles(code) };
     case 'ctf': return { files: finaleFiles(code), console: finaleConsole(code) };
     default: return { files: [] };
   }
 }
-// --- the finale: a break-in to investigate ---------------------------------------
-// Everything is derived from the run's code, so a reboot plants the same case.
+// --- the finale: a flag split across the machine ---------------------------------
+// Everything is derived from the run's code, so a reboot plants the same files.
 function rng(seed) {                       // mulberry32, seeded from a string
   let a = [...seed].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 2654435761) >>> 0, 2166136261);
   return () => {
@@ -489,12 +473,12 @@ function finaleCase(code) {
 }
 const rot13 = (s) => s.replace(/[a-z]/gi, (c) => String.fromCharCode((c <= 'Z' ? 65 : 97) + (c.toUpperCase().charCodeAt(0) - 52) % 26));
 
-// A day of ssh logins: staff from the office, typos, a scan that never got
-// in (the decoy), and the intruder: many failures, then one success.
+// A day of ssh logins: regular users, typos, a password guesser that never
+// got in (the decoy), and one that did: many failures, then one success.
 function authLog(c) {
   const ev = [];
   const at = (hh, mm, ss) => hh * 3600 + mm * 60 + ss;
-  const office = { ada: '10.0.2.10', bob: '10.0.2.11', carol: '10.0.2.12' };
+  const office = { alice: '10.0.2.10', bob: '10.0.2.11', carol: '10.0.2.12' };
   for (const [who, ip] of Object.entries(office)) {
     for (let i = 0; i < 8; i++) {
       const t = at(c.int(7, 18), c.int(0, 59), c.int(0, 59));
@@ -518,7 +502,7 @@ function authLog(c) {
   for (let i = 0; i < 25; i++) ev.push({ t: at(c.int(0, 23), c.int(0, 59), c.int(0, 59)), line: `Connection closed by ${c.pick(Object.values(office))} port ${c.int(40000, 60000)} [preauth]` });
   ev.sort((a, b) => a.t - b.t);
   const stamp = (t) => `Mar 14 ${[Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60].map(n => String(n).padStart(2, '0')).join(':')}`;
-  return ev.map(e => `${stamp(e.t)} station sshd[${c.int(1000, 9999)}]: ${e.line}`).join('\n') + '\n';
+  return ev.map(e => `${stamp(e.t)} training sshd[${c.int(1000, 9999)}]: ${e.line}`).join('\n') + '\n';
 }
 
 // Binary noise with the second half buried in it as the only long run of text.
@@ -545,11 +529,10 @@ function finaleFiles(code) {
   const owner = 1337;
   return [
     { path: `${STASH}/todo.txt`, owner, mode: 0o644, text:
-`- get in. they never changed the backup account's password
-- copy the flag before anyone notices
-- split it. first half into the user's cache, scrambled
-- second half: answer the console (udp ${CONSOLE_PORT}, this box) and it tells you where
-- wipe ${AUTHLOG}   <-- TODO, ran out of time
+`- flag split in two
+- first half: in the user's cache, scrambled
+- second half: answer the console (udp ${CONSOLE_PORT}, this machine) and it says where
+- the answers are in ${AUTHLOG}
 ` },
     { path: `${STASH}/.ash_history`, owner, mode: 0o644, text:
 `id
@@ -565,7 +548,7 @@ nc -u 127.0.0.1 ${CONSOLE_PORT}
     { path: STASH, owner, dir: true, mode: 0o755 },
     { path: AUTHLOG, owner: 0, mode: 0o644, text: authLog(c) },
     { path: '~/.cache/.m/half1.txt', owner: 'user', keep: true, text: rot13(`FLAG{${c.p1}`) + '\n' },
-    { path: '~/.cache/.m/README', owner: 'user', keep: true, text: 'half of it is here, scrambled the usual way.\nthe console has the rest. -- m\n' },
+    { path: '~/.cache/.m/README', owner: 'user', keep: true, text: 'The first half of the flag is in half1.txt, scrambled.\nThe console has the rest.\n' },
     { path: '~/.cache/.m', owner: 'user', dir: true, keep: true, mode: 0o600 },
   ];
 }
@@ -693,7 +676,7 @@ export function createCampaign(panel, toggle, api) {
     if (note) api.toast(note);
     save(); render();
   }
-  // the fresh machine is up and logged in: give it this path's story, start the clock
+  // the fresh machine is up and logged in: give it this path's files, start the clock
   function begin(s) {
     const setup = pathSetup(run.path, run.code);
     api.plant(setup.files);
@@ -724,7 +707,7 @@ export function createCampaign(panel, toggle, api) {
     run = null;
     st.view = prev ? 'path' : 'map';
     const opened = CHAPTERS.filter(x => x.requires.includes(id) && trackOpen(x) && !pathDone(x.id));
-    api.toast(!prev && CHAPTERS.every(x => pathDone(x.id)) ? 'Training complete. The machine is yours.'
+    api.toast(!prev && CHAPTERS.every(x => pathDone(x.id)) ? 'Training complete.'
       : `${t.title}: ${score} points` + (opened.length ? ` · ${plural(opened.length, 'new path')} open` : ''));
     save();
   }
@@ -838,10 +821,10 @@ export function createCampaign(panel, toggle, api) {
     const open = CHAPTERS.filter(t => trackOpen(t) && !pathDone(t.id) && run?.path !== t.id);
     let h = '';
     if (all) {
-      h += `<section class="t-quest t-final"><h2>You did it.</h2>
-        <p class="t-story">Every path is done, and the flag is captured. You can move around, read, create and delete files,
+      h += `<section class="t-quest t-final"><h2>Training complete</h2>
+        <p class="t-story">Every path is done. You can move around, read, create and delete files,
         search inside and for files, connect commands with pipes, check the network, edit text in vi, stop programs,
-        act as root, write a script, and put all of it together to investigate a break-in.</p>
+        act as root, write a script, and combine all of it to solve a multi-step task.</p>
         <p class="t-story">Chase a better score: open any path on the map and replay it. Every run is a new puzzle.</p></section>`;
     } else if (!doneCount()) {
       h += `<p class="t-intro">Each path on this map teaches a handful of commands and is played in one go, on a freshly started machine.
@@ -875,7 +858,7 @@ export function createCampaign(panel, toggle, api) {
       <div class="t-step">${t.basic ? 'Basics' : 'Path'} · ${plural(qs.length, 'quest')} · par ${plural(par.cmds, 'command')} in ${clock(par.secs)}</div>
       <h2>${esc(t.title)}</h2><p class="t-story">${esc(t.blurb)}</p>
       ${best}
-      <p class="t-intro">A run starts the training machine afresh, with only this path's story on it, and is scored when its last quest is done.</p>
+      <p class="t-intro">A run starts the training machine afresh, with only this path's files on it, and is scored when its last quest is done.</p>
       <div class="t-actions">
         ${going ? '<button class="btn primary" data-resume="1">Back to the quest</button>'
           : trackOpen(t) ? `<button class="btn primary" data-start="${t.id}">${r || skipped ? 'Replay' : 'Start'}</button>` : ''}
@@ -891,14 +874,14 @@ export function createCampaign(panel, toggle, api) {
     const t = trackById(run.path), qs = questsOf(run.path), par = parOfPath(run.path);
     if (run.state !== 'playing') {
       return `<section class="t-quest"><div class="t-step">${esc(t.title)}</div><h2>Preparing a fresh machine</h2>
-        <p class="t-story">The training machine is restarting, so this run begins on a clean system with only this path's story on it.
+        <p class="t-story">The training machine is restarting, so this run begins on a clean system with only this path's files on it.
         The first quest appears once it has logged in.</p></section>`;
     }
     const q = qs[run.idx];
     return `<section class="t-quest">
         <div class="t-step">Quest ${run.idx + 1} of ${qs.length}</div>
         <h2>${esc(q.title)}</h2>
-        ${q.story ? `<p class="t-story">${rich(q.story)}</p>` : ''}
+        ${q.intro ? `<p class="t-story">${rich(q.intro)}</p>` : ''}
         <div class="t-goal"><span>Goal</span>${rich(q.goal)}</div>
         ${nudge ? `<p class="t-nudge">${rich(nudge)}</p>` : ''}
         ${t.basic ? `<div class="t-try"><code>${esc(q.try)}</code><button class="btn t-type" title="Put this on the command line; you press Enter">Type it</button></div>` : ''}
@@ -920,7 +903,7 @@ export function createCampaign(panel, toggle, api) {
     const t = st.track && trackById(st.track);
     const total = CHAPTERS.length;
     let h = `<div class="t-head">
-      <div class="t-titles"><div class="t-kicker">Operator training</div>
+      <div class="t-titles"><div class="t-kicker">Training</div>
       <div class="t-ch">${st.view === 'map' ? 'Training map' : esc(t.title)}</div></div>
       <span class="t-count" title="Paths done">${doneCount()}/${total}</span>
       ${st.view !== 'map' ? '<button class="btn icon t-mapbtn" title="Back to the map" aria-label="Map"><svg class="i"><use href="#i-map"/></svg></button>' : ''}

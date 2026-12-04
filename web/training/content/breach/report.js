@@ -1,4 +1,4 @@
-// The Part II capstone: every piece of evidence at once, on a new case, and
+// The capstone of "After the breach": every piece of evidence at once, on a new case, and
 // one goal. It is checked field by field; the nudge says how many are right.
 import { breachCase, authLog, backdoors, backupHome, exfil, relay, AUTHLOG, KNOCK_RANGE } from './case.js';
 

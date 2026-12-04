@@ -72,8 +72,10 @@ export function createCampaign(panel, toggle, api, content) {
   }
   const save = () => localStorage.setItem(KEY, JSON.stringify(st));
   const done = (id) => !!st.paths[id] || st.skipped.includes(id);
-  const open = (t) => t.requires.every(done);
-  const partOpen = (p) => p.chapters.some(t => open(t) || done(t.id));
+  // a part opens when what it needs from earlier parts is done; its chapters
+  // open as their own requirements are met (finished ones stay finished)
+  const partOpen = (p) => p.requires.every(done);
+  const open = (t) => t.requires.every(done) && partOpen(C.partOf(t.id));
   const quest = () => run?.state === 'playing' ? C.byId(run.path).quests[run.idx] : null;
   // a new quest: nothing typed, nothing on screen yet
   const fresh = () => { lines = []; mem = {}; nudge = ''; if (run) run.qsecs = 0; api.mark(); };
@@ -111,7 +113,7 @@ export function createCampaign(panel, toggle, api, content) {
   // --- runs --------------------------------------------------------------------------
   function startRun(id) {
     const t = C.byId(id);
-    if (!t || !open(t)) return;
+    if (!t || !(open(t) || done(id))) return;
     run = { path: id, code: newCode(), now: 0, idx: 0, cmds: 0, secs: 0, qsecs: 0, help: {}, penalty: 0, state: 'resetting' };
     st.track = id; st.view = 'quest'; justDone = null; finished = null; save();
     expectReset = true;
@@ -254,8 +256,9 @@ export function createCampaign(panel, toggle, api, content) {
     on('.t-restartrun', () => { if (confirm('Restart this chapter? The machine starts afresh and the run begins again.')) startRun(run.path); });
     on('[data-path]', (el) => {
       const t = C.byId(el.dataset.path);
-      if (!open(t) && run?.path !== t.id) {
-        api.toast(`Finish ${t.requires.filter(r => !done(r)).map(r => C.byId(r).title).join(' and ')} first`);
+      if (!open(t) && !done(t.id) && run?.path !== t.id) {
+        const need = [...new Set([...C.partOf(t.id).requires, ...t.requires])].filter(r => !done(r));
+        api.toast(`Finish ${need.map(r => C.byId(r).title).join(' and ')} first`);
         return;
       }
       st.track = t.id; st.view = 'path'; finished = null; save(); render();

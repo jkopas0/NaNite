@@ -100,6 +100,13 @@ async function play(id, chainRoute = false) {
     };
     let chained = null;
     if (judge()) { console.log(`FAIL ${id}/${q.id}: passes before anything was typed`); failed++; }
+    // a wrong attempt (a quest may say what one looks like) must not pass either
+    if (q.wrong && !chainRoute) {
+      const at = output.length;
+      for (const st of await q.wrong(run)) { if (typeof st === 'string') { type(st); await sleep(700); } else await sleep(st.wait); }
+      if (args.includes('--show-wrong')) console.log(screenLines(output.slice(at)).slice(-30).join('\n'));
+      if (judge()) { console.log(`FAIL ${id}/${q.id}: a wrong attempt passes`); failed++; }
+    }
     chained = null;
     const alt = chainRoute && q.chainSolve;
     const steps = [].concat(alt ? await q.chainSolve(run) : q.solve ? await q.solve(run) : `${q.try}\n`);
@@ -127,13 +134,14 @@ async function play(id, chainRoute = false) {
 if (args.includes('--static')) process.exit(await statics());
 const i = args.indexOf('--chapter');
 if (i >= 0) process.exit(await play(args[i + 1], args.includes('--chained')));
-const ids = args.length ? args : content.chapters.map(c => c.id);
+const flags = args.filter(a => a.startsWith('--')), named = args.filter(a => !a.startsWith('--'));
+const ids = named.length ? named : content.chapters.map(c => c.id);
 let bad = 0;
 // chapters with a chained route (a quest with chainSolve) are played both ways
 const runs = ids.flatMap(id => [[id], ...(content.byId(id)?.quests.some(q => q.chainSolve) ? [[id, '--chained']] : [])]);
 for (const [id, ...more] of runs) {
   const t = Date.now();
-  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--chapter', id, ...more], { stdio: 'inherit', timeout: 300000 });
+  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--chapter', id, ...more, ...flags], { stdio: 'inherit', timeout: 600000 });
   console.log(`${r.status === 0 ? 'PASS' : 'FAIL'} ${id}${more.length ? ' (chained route)' : ''} (${((Date.now() - t) / 1000).toFixed(0)}s)`);
   if (r.status !== 0) bad++;
 }

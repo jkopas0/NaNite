@@ -36,8 +36,8 @@ export function buildView(probe, { lines, screen, base }) {
     created: (p) => !!probe.files[p] && (!f0[p] || f0[p].ino !== probe.files[p].ino),
     // made or modified during this quest
     changed: (p) => { const a = f0[p], b = probe.files[p]; return !!b && (!a || a.ino !== b.ino || a.mtime !== b.mtime || a.mode !== b.mode); },
-    // a service's progress: { greeted, stage, done }
-    svc: (port) => probe.services?.[port] || { greeted: false, stage: 0, done: false },
+    // a service's progress: { greeted, stage, done, passed: { TEST: true } (bench) }
+    svc: (port) => ({ greeted: false, stage: 0, done: false, ...probe.services?.[port], passed: { ...probe.services?.[port]?.passed } }),
   };
 }
 // the files a quest looks at (paths may depend on the run's case)

@@ -4,7 +4,7 @@ const lines = (t) => (t || '').split('\n').map(l => l.trim()).filter(Boolean);
 const SUID = 0o4000;
 
 export default {
-  id: 'persist', title: 'Ways back in', icon: 'door', tier: 3, requires: ['ctf'],
+  id: 'persist', title: 'Ways back in', icon: 'door', tier: 3, requires: ['triage'],
   blurb: 'The intruder left three ways back in. Close each one without breaking what belongs.',
   skills: ['edit a root crontab', 'compare a file against an allow-list', 'hunt for setuid programs'],
   setup: (code, now) => ({ files: [...backdoors(breachCase(code, now)), ...backupHome()] }),

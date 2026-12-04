@@ -7,12 +7,15 @@
 //   unlock:    seconds on a quest before paid hints can be opened
 //   answer:    false (never shown) or the points showing it costs (0: free)
 //   parTime:   default par seconds per quest
+//   bench:     what the test bench says about a failed case: 'diff' (expected
+//              and actual output), 'input' (what was wrong, and where the case
+//              is) or 'count' (only that it failed)
 export const TIERS = {
-  1: { name: 'Basics', showTry: true, skippable: true, free: Infinity, hintCost: 0, unlock: 0, answer: 0, parTime: 30 },
-  2: { name: 'Guided', free: Infinity, hintCost: 0, unlock: 0, answer: 0, parTime: 45 },
-  3: { name: 'Standard', free: 1, hintCost: 10, unlock: 0, answer: 25, parTime: 90 },
-  4: { name: 'Hard', free: 0, hintCost: 15, unlock: 120, answer: false, parTime: 150 },
-  5: { name: 'Expert', free: 0, hintCost: 20, unlock: 300, answer: false, parTime: 300 },
+  1: { name: 'Basics', showTry: true, skippable: true, free: Infinity, hintCost: 0, unlock: 0, answer: 0, parTime: 30, bench: 'diff' },
+  2: { name: 'Guided', free: Infinity, hintCost: 0, unlock: 0, answer: 0, parTime: 45, bench: 'diff' },
+  3: { name: 'Standard', free: 1, hintCost: 10, unlock: 0, answer: 25, parTime: 90, bench: 'diff' },
+  4: { name: 'Hard', free: 0, hintCost: 15, unlock: 120, answer: false, parTime: 150, bench: 'input' },
+  5: { name: 'Expert', free: 0, hintCost: 20, unlock: 300, answer: false, parTime: 300, bench: 'count' },
 };
 export const tierOf = (ch) => TIERS[ch.tier] || TIERS[2];
 

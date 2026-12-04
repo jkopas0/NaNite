@@ -17,7 +17,7 @@ export default {
       goal: 'Find the port and get the service on it to say something.',
       try: `for p in $(seq ${LO} ${HI}); do echo $p; echo hi | nc -u -w1 127.0.0.1 $p; done`,
       solve: () => [`for p in $(seq ${LO} ${HI}); do echo hi | nc -u -w1 127.0.0.1 $p | sed "s/^/$p: /"; done\n`, { wait: 30000 }],
-      hints: ['Trying a hundred ports by hand would take a while. The shell has loops: `for p in $(seq 1 5); do echo $p; done`.',
+      hints: ['Trying a hundred ports by hand would take a while; a `for` loop over `$(seq FROM TO)` does it for you.',
         '`echo hi | nc -u -w1 127.0.0.1 PORT` sends one line and waits a second for an answer. Print the port number too, so you know which one answered.'],
       learn: 'A loop and `nc` make a port scanner. UDP gives no "connection refused" you can rely on, so a scan is about who answers, not who accepts.',
       par: 2, parTime: 300,

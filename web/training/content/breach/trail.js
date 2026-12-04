@@ -19,7 +19,7 @@ function history(c) {
 }
 
 export default {
-  id: 'trail', title: 'Footprints', icon: 'steps', tier: 3, requires: ['ctf'],
+  id: 'trail', title: 'Footprints', icon: 'steps', tier: 3, requires: ['triage'],
   blurb: 'The intruder from the finale logged in again today. Find out when, and what it touched while it was here.',
   skills: ['read a session out of a log', 'find files by modification time', 'reconstruct what an account did'],
   setup: async (code, now) => {

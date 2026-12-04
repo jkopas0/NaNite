@@ -158,7 +158,7 @@ export function pathView(x) {
     <p class="t-intro">${esc(rules(t))} A run starts the training machine afresh, with only this chapter's files on it, and is scored when its last quest is done.</p>
     <div class="t-actions">
       ${going ? '<button class="btn primary" data-resume="1">Back to the quest</button>'
-        : x.open(t) ? `<button class="btn primary" data-start="${t.id}">${r || skipped ? 'Replay' : 'Start'}</button>` : ''}
+        : x.open(t) || x.done(t.id) ? `<button class="btn primary" data-start="${t.id}">${r || skipped ? 'Replay' : 'Start'}</button>` : ''}
       ${tier.skippable && !x.done(t.id) && x.open(t) ? '<button class="btn t-skippath">I know these: skip the chapter</button>' : ''}
     </div></section>
     <ol class="t-qlist">${qs.map((q, i) => {
@@ -167,7 +167,10 @@ export function pathView(x) {
     }).join('')}</ol>`;
 }
 
-const tryBox = (cmd) => `<div class="t-try"><code>${esc(cmd)}</code><button class="btn t-type" title="Put this on the command line; you press Enter">Type it</button></div>`;
+// a whole script (several lines) is shown to read, not typed
+const tryBox = (cmd) => cmd.includes('\n')
+  ? `<pre class="t-script">${esc(cmd)}</pre>`
+  : `<div class="t-try"><code>${esc(cmd)}</code><button class="btn t-type" title="Put this on the command line; you press Enter">Type it</button></div>`;
 // hints and the answer, as the chapter's tier allows
 function help(x, t, q) {
   const tier = tierOf(t), used = x.run.help[q.id] || { hints: 0, answer: false };

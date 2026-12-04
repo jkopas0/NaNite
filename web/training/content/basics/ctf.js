@@ -1,6 +1,6 @@
 // The Part I finale: a flag split across the machine. Every answer comes
 // from the machine itself; finaleCase() makes a new case for each run, and
-// Part II ("After the breach") picks up the same case.
+// "Tooling up" and "After the breach" pick up the same case.
 import { dice, rot13, noise, b64, pad2 } from '../../lib.js';
 
 export const STASH = '/var/tmp/.m';
@@ -55,7 +55,7 @@ export function logText(c, ev, stamp = march14) {
   ev.sort((a, b) => a.t - b.t);
   return ev.map(e => `${stamp(e.t)} training sshd[${c.int(1000, 9999)}]: ${e.line}`).join('\n') + '\n';
 }
-function authLog(c) {
+export function authLog(c) {
   const [ih, im] = c.time.split(':').map(Number);
   const tIn = ih * 3600 + im * 60 + c.sec;
   // the office works, and the guesser that never got in tries, during the day

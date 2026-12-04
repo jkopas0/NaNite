@@ -2,6 +2,7 @@
 // the worker, or in a Node test): look at the learner's session from
 // outside, plant a chapter's files, and answer its network services.
 import { S } from '../kernel/constants.js';
+import { parseAnswer, judge } from './bench.js';
 
 // The interactive shell is the newest non-root shell on the active console.
 // BusyBox ash appends each command line to ~/.ash_history before running
@@ -43,7 +44,7 @@ export function probe(k, paths) {
   const procs = [...k.procs.values()].filter(p => p.state !== 'Z' && p.uid === sh.uid && p.execed).map(p => p.comm);
   const eth0 = k.ifaces.find(d => d.name === 'eth0');
   const services = {};
-  for (const [port, s] of k.training?.services || []) services[port] = { greeted: s.greeted, stage: s.stage, done: s.done };
+  for (const [port, s] of k.training?.services || []) services[port] = { greeted: s.greeted, stage: s.stage, done: s.done, passed: { ...s.passed } };
   return {
     services,
     ready: true, home, cwd: k.vfs.pathOf(sh, sh.cwd) || '?', procs, files,
@@ -131,21 +132,68 @@ function quiz(config) {
   };
   return state;
 }
+// --- the test bench (see bench.js) ---------------------------------------------
+// config: { kind: 'bench', port, reveal, quests: { TEST: [{ out, exit, match, tmpclean, files }] } }
+// A message may come in several datagrams; they are joined per sending port
+// until the end marker. passed[TEST]: every case passed on its latest run.
+function bench(config) {
+  const state = { greeted: false, stage: 0, done: false, passed: {} };
+  const results = {}, partial = new Map();
+  const enc = new TextEncoder();
+  state.answer = (data, from) => {
+    state.greeted = true;
+    const key = from?.sport ?? 0;
+    const text = (partial.get(key) || '') + new TextDecoder().decode(data);
+    if (!/(^|\n)@@bench-end@@(\n|$)/.test(text)) { partial.set(key, text.slice(-65536)); return null; }
+    partial.delete(key);
+    const a = parseAnswer(text);
+    const cases = a && config.quests[a.test];
+    if (!cases?.[a.n - 1]) return enc.encode('FAIL  this is not a case the bench knows\n');
+    const r = judge(cases[a.n - 1], a, config.reveal);
+    (results[a.test] ??= [])[a.n - 1] = r.ok;
+    state.passed[a.test] = cases.every((_, i) => results[a.test][i] === true);
+    state.stage = Object.values(state.passed).filter(Boolean).length;
+    state.done = Object.keys(config.quests).every(q => state.passed[q]);
+    return enc.encode(r.text + '\n');
+  };
+  return state;
+}
+
+// --- a growing log ------------------------------------------------------------------
+// config: { kind: 'feed', port: NAME, path, every: seconds, lines: [...] }
+// Appends the next line to `path` every `every` seconds; stage: lines appended.
+// (Not a network service: `port` is only its name.)
+function feed(k, config) {
+  const state = { greeted: false, stage: 0, done: false, passed: {} };
+  const timer = setInterval(() => {
+    if (k.halted || k.training?.services.get(config.port) !== state) { clearInterval(timer); return; }
+    if (state.stage >= config.lines.length) { state.done = true; clearInterval(timer); return; }
+    const ino = lookup(k, config.path);
+    if (!ino) return;
+    ino.writeAt(ino.size, new TextEncoder().encode(config.lines[state.stage] + '\n'));
+    const ms = k.realtimeMs ? k.realtimeMs() : Date.now();
+    ino.mtime = { sec: Math.floor(ms / 1000), nsec: (ms % 1000) * 1e6 };
+    state.stage++;
+  }, config.every * 1000);
+  state.stop = () => clearInterval(timer);
+  return state;
+}
+
 // Set the chapter's services. A service keeps its progress when the same
 // config is sent again (the page re-sends it after a reload of the panel).
 export function setServices(k, list) {
   k.training ??= { services: new Map(), configs: new Map() };
   const t = k.training;
   const want = new Map(list.map(c => [c.port, c]));
-  for (const port of [...t.services.keys()]) {
-    if (!want.has(port)) { t.services.delete(port); t.configs.delete(port); k.udpServices?.delete(port); }
-  }
+  const drop = (port) => { t.services.get(port)?.stop?.(); t.services.delete(port); t.configs.delete(port); k.udpServices?.delete(port); };
+  for (const port of [...t.services.keys()]) if (!want.has(port)) drop(port);
   for (const [port, c] of want) {
     const json = JSON.stringify(c);
     if (t.configs.get(port) === json) continue;
+    drop(port);
     t.configs.set(port, json);
-    const svc = quiz(c);
+    const svc = c.kind === 'feed' ? feed(k, c) : c.kind === 'bench' ? bench(c) : quiz(c);
     t.services.set(port, svc);
-    k.udpServices?.set(port, (data) => svc.answer(data));
+    if (svc.answer) k.udpServices?.set(port, (data, from) => svc.answer(data, from));
   }
 }

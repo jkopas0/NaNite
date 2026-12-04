@@ -250,6 +250,28 @@
   .t-ctext span { color: var(--dim); font-size: 12px; }
   .t-cmeta { font: 11px var(--mono); color: var(--faint); white-space: nowrap; }
   .t-head .btn.icon.on { color: var(--accent); background: var(--accent-soft); }
+  /* parts of the map, difficulty, paid help */
+  .t-part { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .t-phead { display: flex; align-items: baseline; gap: 8px; }
+  .t-pno { font: 600 11px var(--sans); text-transform: uppercase; letter-spacing: .8px; color: var(--accent); }
+  .t-phead b { flex: 1; min-width: 0; }
+  .t-pcount { font: 12px var(--mono); color: var(--dim); }
+  .t-pblurb { margin: 0; font-size: 12.5px; color: var(--dim); }
+  .t-plock { display: flex; align-items: center; gap: 6px; margin: 2px 0 0; font-size: 12.5px; color: var(--faint); }
+  .t-plock svg.i { width: 13px; height: 13px; }
+  .t-part.locked .t-map { opacity: .55; }
+  .t-pips { display: inline-flex; gap: 2px; vertical-align: middle; }
+  .t-pips i { width: 5px; height: 5px; border-radius: 50%; background: var(--line-strong); }
+  .t-pips i.on { background: var(--accent); }
+  .t-node .t-pips { margin-top: -3px; }
+  .t-node.locked .t-pips i.on { background: var(--faint); }
+  .t-cmeta { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+  .t-helps { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .t-paid { padding: 8px 10px; border-radius: 8px; background: var(--raised); border: 1px solid var(--line); }
+  .t-paid b { font-size: 12px; color: var(--fg); }
+  .t-pen { font: 12px var(--mono); color: var(--warn); }
+  .t-final h3 { margin: 10px 0 4px; font-size: 13px; }
+  .t-skills { margin: 0 0 6px; padding-left: 18px; font-size: 13px; color: var(--dim); }
 
   /* scores, paths, replays */
   .t-use { font: 12px var(--mono); color: var(--dim); white-space: nowrap; }
@@ -320,15 +342,6 @@
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
   <symbol id="i-map"viewBox="0 0 24 24"><path d="M9 4 3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5L9 4Zm0 0v13.5m6-11v13.5"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
-  <symbol id="i-t-prompt" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 10 3 2.5L7 15m5 0h5"/></symbol>
-  <symbol id="i-t-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></symbol>
-  <symbol id="i-t-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm9 4v6m-3-3h6"/></symbol>
-  <symbol id="i-t-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
-  <symbol id="i-t-net" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z"/></symbol>
-  <symbol id="i-t-pencil" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Zm9.5-13.5 4 4"/></symbol>
-  <symbol id="i-t-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 10h4v4h-4zM9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4"/></symbol>
-  <symbol id="i-t-flag" viewBox="0 0 24 24"><path d="M5 21V4m0 0h11l-2 4 2 4H5"/></symbol>
-  <symbol id="i-t-key"viewBox="0 0 24 24"><circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3m-3 3 2.5 2.5m-5-.5 2 2"/></symbol>
   <symbol id="i-host"viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
   <symbol id="i-ram" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="1.5"/><path d="M7 17v3m5-3v3m5-3v3M7 10.5h2m3 0h2m3 0h0"/></symbol>
 </svg>
@@ -400,7 +413,7 @@
         <dt><code>sudo</code></dt><dd>run a command as root</dd>
       </dl>
       <h3>New to Linux?</h3>
-      <p>Press <b>Training</b> in the toolbar. A short questline walks you through the basics on a separate practice machine, <code>training</code>, and checks each step as you type it. Your main machine keeps running untouched; press Training again to go back to it.</p>
+      <p>Press <b>Training</b> in the toolbar. A map of chapters walks you through the basics, then a harder investigation, on a separate practice machine, <code>training</code>, and checks each step as you type it. Your main machine keeps running untouched; press Training again to go back to it.</p>
       <h3>Saving</h3>
       <dl class="help">
         <dt>Save</dt><dd>downloads the whole running system as a <code>.nanite</code> file</dd>
@@ -424,7 +437,8 @@
 <script type="module">
 import { Terminal } from './vendor/xterm.mjs';
 import { FitAddon } from './vendor/addon-fit.mjs';
-import { createCampaign } from './campaign.js';
+import { createCampaign } from './training/engine.js';
+import content from './training/content/index.js';
 
 // Terminal palettes matching the page themes
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -707,11 +721,11 @@ const campaign = createCampaign($('train'), $('btn-train'), {
   probe: (paths) => tm.probe(paths),
   reset: () => tm.reboot(),
   plant: (files) => tm.plant(files),
-  ctf: (config) => tm.worker?.postMessage({ type: 'ctf', config }),
+  services: (list) => tm.worker?.postMessage({ type: 'services', list }),
   send: (s) => tm.send(s),
   focus: () => active.term.focus(),
   toast,
-});
+}, content);
 tm.onAttach = () => campaign.attach();
 tm.onOutput = () => campaign.poke();
 // the panel takes width from the terminal

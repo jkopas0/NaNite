@@ -47,8 +47,9 @@ this repository), linked from the page footer.
 | `web/kernel/` | the JS kernel: processes, scheduler, signals, VFS, tty, procfs/sysfs, TCP/IP stack and sockets |
 | `web/net/` | what eth0 plugs into: the browser LAN, a WebSocket relay link, and the LAN's virtual gateway |
 | `web/index.html`, `web/worker.js` | xterm.js terminal; the kernel runs in a module Worker |
-| `web/campaign.js` | Training mode: a map of branching quest paths for Linux newcomers on a separate `training` machine, judged by results (screen output, cwd, files), ending in a capture-the-flag finale |
+| `web/training/` | Training mode on a separate `training` machine: an engine that knows no chapter (`engine.js`, `ui.js`, `tiers.js` for the difficulty curve, `host.js` for the worker side), and the chapters as data in `content/` — Part I teaches the basics up to a capture-the-flag, Part II investigates the break-in with less help. Quests are judged by results (screen output, cwd, files, service progress). To add a chapter, write a module in `content/` and list it in `content/index.js` |
 | `web/test/run.mjs` | boots the same kernel in Node, for scripted tests |
+| `web/test/training.mjs` | checks the training content (`--static`) and plays every chapter's quests on a headless training machine |
 | `web/test/net.mjs` | boots several machines on one Ethernet segment, for network tests |
 
 ## How it works
